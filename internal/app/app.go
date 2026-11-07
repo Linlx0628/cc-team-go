@@ -1,0 +1,213 @@
+// Package app wires the process components together: configuration snapshot,
+// database, accounting store, shared state, gateway, admin API, quota polling
+// and the background job scheduler.
+//
+// The command entry points (cmd/cc-team, cmd/gateway, cmd/worker) stay thin so
+// the wiring is exercised the same way in every role and in tests.
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"cc-team-go/internal/admin"
+	"cc-team-go/internal/auth"
+	"cc-team-go/internal/config"
+	"cc-team-go/internal/db"
+	"cc-team-go/internal/gateway"
+	"cc-team-go/internal/notifier"
+	"cc-team-go/internal/platform"
+	"cc-team-go/internal/state"
+	"cc-team-go/internal/store"
+	"cc-team-go/internal/upstreamquota"
+	"cc-team-go/internal/worker"
+	"cc-team-go/migrations"
+)
+
+// Options controls which components Boot builds.
+type Options struct {
+	// WithAdmin mounts the control-plane API and SPA.
+	WithAdmin bool
+	// WithJobs runs the leader-elected background scheduler (prune, quota tick).
+	WithJobs bool
+}
+
+// App is a fully wired process. Fields are nil when the component was not
+// requested; callers should not mutate them.
+type App struct {
+	Config  *config.Manager
+	DB      *sql.DB
+	Dialect *db.Dialect
+	Store   *store.Store
+	State   state.Store
+	Auth    *auth.Manager
+	Gateway *gateway.Gateway
+	Admin   *admin.Server
+	Quota   *upstreamquota.Service
+	Notify  *notifier.Notifier
+	Log     *slog.Logger
+
+	opts Options
+}
+
+// Boot loads config, opens the database, runs migrations and builds the
+// requested components. The caller owns Close.
+func Boot(configPath string, opts Options) (*App, error) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return nil, errors.New("load config: " + err.Error())
+	}
+	mgr := config.NewManager(configPath, cfg)
+	log := platform.NewLogger(cfg)
+
+	a := &App{Config: mgr, Log: log}
+
+	sqlDB, dialect, err := db.Open(cfg.Database)
+	if err != nil {
+		return nil, errors.New("open database: " + err.Error())
+	}
+	a.DB, a.Dialect = sqlDB, dialect
+
+	if cfg.Database.AutoMigrate {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := db.Migrate(ctx, sqlDB, dialect, migrations.FS); err != nil {
+			sqlDB.Close()
+			return nil, errors.New("migrate database: " + err.Error())
+		}
+	}
+
+	a.Store = store.New(sqlDB, dialect)
+	a.Store.Logf = func(format string, args ...any) { log.Warn("store: "+format, args...) }
+
+	st, err := state.New(cfg)
+	if err != nil {
+		sqlDB.Close()
+		return nil, errors.New("state store: " + err.Error())
+	}
+	a.State = st
+
+	a.Auth = auth.NewManager(sqlDB, dialect, mgr)
+	if err := a.Auth.Bootstrap(context.Background()); err != nil {
+		sqlDB.Close()
+		return nil, errors.New("bootstrap auth: " + err.Error())
+	}
+
+	a.Notify = notifier.New(func() config.NotifierConfig { return mgr.Current().Notifier }, st, log)
+	a.Quota = upstreamquota.New(upstreamquota.Deps{
+		HTTPClient: &http.Client{},
+		Config:     func() *config.Config { return mgr.Current() },
+		Logger:     log,
+	})
+
+	gw, err := gateway.New(func() *config.Config { return mgr.Current() }, gateway.Deps{
+		Recorder:      usageRecorder{st: a.Store},
+		ErrorRecorder: errorRecorder{st: a.Store},
+		Logger:        log,
+		State:         st,
+	})
+	if err != nil {
+		sqlDB.Close()
+		return nil, errors.New("build gateway: " + err.Error())
+	}
+	a.Gateway = gw
+
+	if opts.WithAdmin {
+		srv, err := admin.New(admin.Options{
+			Config:  mgr,
+			DB:      sqlDB,
+			Dialect: dialect,
+			Auth:    a.Auth,
+			Logger:  log,
+		})
+		if err != nil {
+			sqlDB.Close()
+			return nil, errors.New("build admin server: " + err.Error())
+		}
+		a.Admin = srv
+	}
+
+	a.opts = opts
+	return a, nil
+}
+
+// Hooks returns the platform hooks for the requested role.
+func (a *App) Hooks() platform.Hooks {
+	return platform.Hooks{
+		Mount: func(mux *http.ServeMux) {
+			mux.Handle("/v1/", a.Gateway.Handler())
+			if a.Admin != nil {
+				a.Admin.Register(mux)
+			}
+		},
+		Ready: func() error {
+			if a.DB == nil {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			return a.DB.PingContext(ctx)
+		},
+		Background: a.runBackground,
+	}
+}
+
+func (a *App) runBackground(ctx context.Context) error {
+	a.Store.Start(ctx)
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := a.Store.Shutdown(shutdownCtx); err != nil {
+			a.Log.Warn("store shutdown failed", "error", err)
+		}
+	}()
+
+	if !a.shouldRunJobs() {
+		<-ctx.Done()
+		return nil
+	}
+
+	jobs := []worker.Job{
+		{
+			Name:     "prune",
+			Interval: time.Hour,
+			Timeout:  5 * time.Minute,
+			Run: func(jobCtx context.Context) error {
+				_, _, err := a.Store.PruneIfNeeded(jobCtx, time.Now())
+				return err
+			},
+		},
+		{
+			Name:     "upstream-quota",
+			Interval: time.Minute,
+			Timeout:  2 * time.Minute,
+			Run: func(jobCtx context.Context) error {
+				_, err := a.Quota.Tick(jobCtx)
+				return err
+			},
+		},
+	}
+	sched := worker.New(a.State, a.Log, jobs...)
+	return sched.Run(ctx)
+}
+
+func (a *App) shouldRunJobs() bool { return a.opts.WithJobs }
+
+// Close flushes accounting and closes shared resources.
+func (a *App) Close() {
+	if a.Store != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = a.Store.Shutdown(ctx)
+		cancel()
+	}
+	if a.State != nil {
+		_ = a.State.Close()
+	}
+	if a.DB != nil {
+		_ = a.DB.Close()
+	}
+}
