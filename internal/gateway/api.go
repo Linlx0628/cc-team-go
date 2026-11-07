@@ -139,9 +139,18 @@ type Deps struct {
 	VisionBridge  VisionBridge
 	RateSelector  RateSelector
 	Transport     http.RoundTripper
+	// Concurrency optionally observes in-flight requests for the admin
+	// concurrency workspace (nil disables sampling).
+	Concurrency ConcurrencyCounter
 	// Retry429Mode is "retry-after" to reproduce the legacy behaviour of
 	// passing a 429 through instead of retrying when Retry-After > 20s.
 	Retry429Mode string
+}
+
+// ConcurrencyCounter receives Enter/Exit around each proxied request.
+type ConcurrencyCounter interface {
+	Enter()
+	Exit()
 }
 
 // RateSelector supplies accounting multipliers owned by the store layer

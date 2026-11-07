@@ -136,6 +136,10 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 		return
 	}
 	defer g.releaseConcurrency(rc.UserKey)
+	if g.deps.Concurrency != nil {
+		g.deps.Concurrency.Enter()
+		defer g.deps.Concurrency.Exit()
+	}
 
 	pointsMode := g.deps.RateSelector.PointsMode(rc.UserKey)
 	candidates := g.buildCandidates(cfg, rc, ib, pointsMode)

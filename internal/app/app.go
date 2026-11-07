@@ -20,6 +20,7 @@ import (
 
 	"cc-team-go/internal/admin"
 	"cc-team-go/internal/auth"
+	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/gateway"
@@ -61,6 +62,7 @@ type App struct {
 	Review  *review.Service
 	MCP     *mcp.Server
 	Metrics *observability.Metrics
+	Concur  *concurrency.Tracker
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
 
@@ -85,6 +87,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		return nil, errors.New("open database: " + err.Error())
 	}
 	a.DB, a.Dialect = sqlDB, dialect
+	a.Concur = concurrency.New(sqlDB, dialect, log)
 
 	if cfg.Database.AutoMigrate {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -126,6 +129,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		State:         st,
 		Policy:        eng,
 		RateSelector:  eng,
+		Concurrency:   a.Concur,
 	})
 	if err != nil {
 		sqlDB.Close()
@@ -278,6 +282,8 @@ func (a *App) runBackground(ctx context.Context) error {
 			a.Log.Warn("store shutdown failed", "error", err)
 		}
 	}()
+
+	go func() { _ = a.Concur.Run(ctx) }()
 
 	if !a.shouldRunJobs() {
 		<-ctx.Done()
