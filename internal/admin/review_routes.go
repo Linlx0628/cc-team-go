@@ -11,6 +11,7 @@ import (
 
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/config"
+	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/review"
 )
 
@@ -606,11 +607,49 @@ func (rr *reviewRoutes) handleRunRetry(w http.ResponseWriter, r *http.Request) {
 	rr.writeEnqueueResult(w, res)
 }
 
-// handleRunNotify is a placeholder: notification fan-out lives in the notifier
-// subsystem, which is not wired into the admin process yet.
+// handleRunNotify re-sends one run's result through the configured notification
+// channels (manual resend from the admin UI).
 func (rr *reviewRoutes) handleRunNotify(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotImplemented, "review_notify_unavailable",
-		"评审结果通知由通知子系统统一发送;管理端尚未接入 Notifier")
+	id, ok := pathInt(r, "id")
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid run id")
+		return
+	}
+	svc, ok := rr.reviewReady(w)
+	if !ok {
+		return
+	}
+	run, err := svc.GetRun(r.Context(), id)
+	if err != nil {
+		rr.writeReviewError(w, r, err)
+		return
+	}
+	if rr.s.notifier == nil {
+		writeError(w, http.StatusNotImplemented, "review_notify_unavailable",
+			"通知渠道未配置")
+		return
+	}
+	title := fmt.Sprintf("代码评审 #%d", run.ID)
+	if run.RepoName != "" {
+		title += " · " + run.RepoName
+	}
+	text := fmt.Sprintf("状态：%s\n问题数量：%d\n审查文件：%d", run.Status, run.CommentsCount, run.FilesReviewed)
+	if run.Note != "" {
+		text += "\n说明：" + run.Note
+	}
+	if run.Error != "" {
+		text += "\n错误：" + run.Error
+	}
+	rr.s.notifier.Notify(r.Context(), notifier.Event{
+		Kind:      notifier.KindCodeReview,
+		Title:     title,
+		Text:      text,
+		DedupeKey: fmt.Sprintf("review:admin-notify:%d:%d", run.ID, rr.s.now().UnixMilli()),
+		DedupeTTL: time.Minute,
+		Force:     true,
+	})
+	rr.s.auditEvent(r, "code-review.run.notify", fmt.Sprintf("#%d", id), fmt.Sprintf("runId=%d", id))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runId": id})
 }
 
 // ---- admin: comments ------------------------------------------------------
