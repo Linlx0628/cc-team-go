@@ -157,6 +157,7 @@ func New(opts Options) (*Service, error) {
 		tick:      tick,
 		repoBusy:  map[string]bool{},
 		active:    map[int64]bool{},
+		triggerAt: map[string]time.Time{},
 	}
 	if err := s.prepareWorkspace(); err != nil {
 		return nil, err

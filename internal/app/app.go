@@ -11,7 +11,9 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/platform"
 	"cc-team-go/internal/policy"
+	"cc-team-go/internal/review"
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
 	"cc-team-go/internal/upstreamquota"
@@ -52,6 +55,7 @@ type App struct {
 	Admin   *admin.Server
 	Member  *member.Server
 	Quota   *upstreamquota.Service
+	Review  *review.Service
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
 
@@ -123,6 +127,20 @@ func Boot(configPath string, opts Options) (*App, error) {
 	}
 	a.Gateway = gw
 
+	port := listenPort(cfg.Server.Listen)
+	rev, err := review.New(review.Options{
+		DB:         sqlDB,
+		Dialect:    dialect,
+		Config:     review.FromCodeReviewConfig(cfg.CodeReview, port),
+		ServerPort: port,
+		Logger:     log,
+	})
+	if err != nil {
+		sqlDB.Close()
+		return nil, errors.New("build review service: " + err.Error())
+	}
+	a.Review = rev
+
 	if opts.WithAdmin {
 		srv, err := admin.New(admin.Options{
 			Config:  mgr,
@@ -130,6 +148,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Dialect: dialect,
 			Auth:    a.Auth,
 			Logger:  log,
+			Review:  a.Review,
 		})
 		if err != nil {
 			sqlDB.Close()
@@ -246,11 +265,39 @@ func (a *App) runBackground(ctx context.Context) error {
 			},
 		},
 	}
+	if a.Review != nil && a.Config.Current().CodeReview.Enabled {
+		jobs = append(jobs, worker.Job{
+			Name:     "code-review",
+			Interval: a.Review.TickInterval(),
+			Timeout:  2 * time.Minute,
+			Run: func(jobCtx context.Context) error {
+				_, err := a.Review.Tick(jobCtx)
+				return err
+			},
+		})
+	}
 	sched := worker.New(a.State, a.Log, jobs...)
 	return sched.Run(ctx)
 }
 
 func (a *App) shouldRunJobs() bool { return a.opts.WithJobs }
+
+// listenPort extracts the numeric port from a listen address ("127.0.0.1:6789"
+// or ":6789"); zero means the platform default.
+func listenPort(listen string) int {
+	if listen == "" {
+		return 0
+	}
+	_, portStr, err := net.SplitHostPort(listen)
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return 0
+	}
+	return port
+}
 
 // Close flushes accounting and closes shared resources.
 func (a *App) Close() {

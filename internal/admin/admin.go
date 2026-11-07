@@ -17,6 +17,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/notifier"
+	"cc-team-go/internal/review"
 	"cc-team-go/internal/store"
 )
 
@@ -48,6 +49,9 @@ type Options struct {
 	StaticDir string
 	// StaticFS overrides StaticDir with an embedded filesystem.
 	StaticFS fs.FS
+	// Review is the code-review service. When nil the code-review endpoints
+	// answer 503 code_review_unavailable instead of crashing the admin server.
+	Review *review.Service
 }
 
 // Server is the control-plane HTTP handler set.
@@ -62,6 +66,7 @@ type Server struct {
 	store    *store.Store
 	notifier *notifier.Notifier
 	now      func() time.Time
+	review   *reviewRoutes
 }
 
 // New validates the options and builds the control-plane server.
@@ -100,6 +105,7 @@ func New(opts Options) (*Server, error) {
 		s.now = biztime.Now
 	}
 	s.audit = &auditor{db: opts.DB, d: opts.Dialect, store: s.store}
+	s.review = newReviewRoutes(s, opts.Review)
 	if opts.StaticFS != nil {
 		s.static = newStaticFSHandler(opts.StaticFS, logger)
 	} else {
@@ -177,6 +183,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/notifier/test", s.adminWrite(s.handleNotifierTest))
 	mux.Handle("POST /api/quota-request/update", s.adminWrite(s.handleQuotaRequestUpdate))
 	mux.Handle("POST /api/quota-request/grant", s.adminWrite(s.handleQuotaRequestGrant))
+
+	// Code review: admin + member endpoints (503 when Service is nil).
+	s.review.register(mux)
 
 	// Browser routes: SPA files and history fallback.
 	mux.Handle("/", s.static)
