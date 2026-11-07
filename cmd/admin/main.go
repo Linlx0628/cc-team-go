@@ -40,7 +40,7 @@ func main() {
 	}
 	defer sqlDB.Close()
 
-	if cfg.Database.AutoMigrate {
+	if cfg.AutoMigrateEnabled() {
 		if err := db.Migrate(ctx, sqlDB, dialect, migrations.FS); err != nil {
 			fatal("migrate database: %v", err)
 		}

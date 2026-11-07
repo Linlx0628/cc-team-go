@@ -98,7 +98,9 @@ type DatabaseConfig struct {
 	MaxOpenConns        int    `yaml:"maxOpenConns" json:"maxOpenConns"`
 	MaxIdleConns        int    `yaml:"maxIdleConns" json:"maxIdleConns"`
 	ConnMaxLifetimeSecs int    `yaml:"connMaxLifetimeSeconds" json:"connMaxLifetimeSeconds"`
-	AutoMigrate         bool   `yaml:"autoMigrate" json:"autoMigrate"`
+	// AutoMigrate runs pending migrations on boot. Nil means "enabled"
+	// (legacy behaviour); set it to false explicitly for externally-managed schemas.
+	AutoMigrate *bool `yaml:"autoMigrate" json:"autoMigrate"`
 }
 
 // RedisConfig configures the optional shared state backend.
@@ -476,6 +478,11 @@ type PointCap struct {
 	Points   float64 `yaml:"points" json:"points"`
 	Period   string  `yaml:"period" json:"period"`
 	StartsAt string  `yaml:"startsAt" json:"startsAt"`
+}
+
+// AutoMigrateEnabled reports whether startup migrations should run (default yes).
+func (c *Config) AutoMigrateEnabled() bool {
+	return c.Database.AutoMigrate == nil || *c.Database.AutoMigrate
 }
 
 // ImageBridgeConfig maps unsupported images to a vision model.

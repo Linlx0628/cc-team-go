@@ -23,7 +23,8 @@ func newTestConfig(t *testing.T, upstream string) string {
 	cfg.Server.Listen = "127.0.0.1:0"
 	cfg.Database.Driver = "sqlite"
 	cfg.Database.DSN = filepath.Join(dir, "app.db")
-	cfg.Database.AutoMigrate = true
+	truth := true
+	cfg.Database.AutoMigrate = &truth
 	cfg.Admin.PasswordHash = ""
 	cfg.Admin.SessionTTLHours = 24
 	cfg.Profiles = map[string]*config.Profile{

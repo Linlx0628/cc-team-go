@@ -98,7 +98,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		return nil, errors.New("build production: " + err.Error())
 	}
 
-	if cfg.Database.AutoMigrate {
+	if cfg.AutoMigrateEnabled() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		if err := db.Migrate(ctx, sqlDB, dialect, migrations.FS); err != nil {
