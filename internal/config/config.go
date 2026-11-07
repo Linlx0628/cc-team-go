@@ -466,6 +466,7 @@ type PointBudget struct {
 
 // ProfilePointLimit limits points spend inside one profile.
 type ProfilePointLimit struct {
+	Total *PointCap            `yaml:"total" json:"total"`
 	Users map[string]*PointCap `yaml:"users" json:"users"`
 }
 

@@ -35,9 +35,9 @@ type Hints struct {
 // CodexHint is one model entry of the Codex model catalog, i.e. what the
 // generated ~/.codex/models.json tells Codex it may select.
 type CodexHint struct {
-	Name   string // profile name the alias is served by
-	Suffix string // profile suffix ("" for an unsuffixed plan)
-	Model  string // model slug advertised to Codex
+	Name    string // profile name the alias is served by
+	Suffix  string // profile suffix ("" for an unsuffixed plan)
+	Model   string // model slug advertised to Codex
 	WireAPI string // always "responses"
 }
 

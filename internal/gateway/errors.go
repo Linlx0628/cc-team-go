@@ -75,6 +75,20 @@ func writeAnthropicProfilePointsError(w http.ResponseWriter, message string, det
 	writeJSON(w, http.StatusTooManyRequests, body)
 }
 
+func writeAnthropicPointsError(w http.ResponseWriter, message string, detail *PointsDetail, usageURL string, retryAfter int) {
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+	}
+	body := map[string]any{"error": message, "type": "points_exceeded"}
+	if detail != nil {
+		body["points"] = detail
+	}
+	if usageURL != "" {
+		body["usageUrl"] = usageURL
+	}
+	writeJSON(w, http.StatusTooManyRequests, body)
+}
+
 // RateLimitedError is the sentinel thrown when an upstream 429 is a plan/quota
 // exhaustion. It must fail over to the next candidate, not retry the same one.
 type RateLimitedError struct {
@@ -219,6 +233,14 @@ func (g *Gateway) writeResponsesFailure(w http.ResponseWriter, cfg *config.Confi
 			msg = "Upstream temporarily unavailable. Please retry later."
 		}
 		sendOpenAIError(w, http.StatusServiceUnavailable, "upstream_unavailable", msg, nil)
+	case "points":
+		if msg == "" {
+			msg = "点数预算已用尽。"
+		}
+		ra := intOr(f.retryAfter, 60)
+		headers := retryHeader(ra)
+		headers["X-CC-Points-Reset"] = pointsResetValue(f, now)
+		sendOpenAIError(w, http.StatusTooManyRequests, "points_exceeded", msg, headers)
 	case "quota":
 		if msg == "" {
 			msg = "配额已用尽。"
@@ -279,6 +301,13 @@ func (g *Gateway) writeAnthropicFailure(w http.ResponseWriter, cfg *config.Confi
 			msg = "Upstream temporarily unavailable. Please retry later."
 		}
 		writeAnthropicError(w, http.StatusServiceUnavailable, msg)
+	case "points":
+		if msg == "" {
+			msg = "点数预算已用尽。"
+		}
+		ra := intOr(f.retryAfter, 60)
+		w.Header().Set("X-CC-Points-Reset", pointsResetValue(f, now))
+		writeAnthropicPointsError(w, msg, f.points, g.usageURL(cfg), ra)
 	case "quota":
 		if msg == "" {
 			msg = "配额已用尽。"

@@ -351,6 +351,57 @@ func (s *Store) SumPointUsage(ctx context.Context, userKey, granularity, from, t
 	return t, err
 }
 
+// BillingFilter selects usage_daily rows for billing-weighted point caps.
+type BillingFilter struct {
+	Profile string
+	UserKey string
+	From    string
+	To      string
+}
+
+// BillingUsage is a billing-weighted usage sum (usage_daily columns).
+type BillingUsage struct {
+	Used     int64 `json:"used"`
+	Requests int64 `json:"requests"`
+}
+
+// BillingRange sums usage_daily.billing_weighted_tokens over a profile/user
+// window. Profile caps in the legacy server read this column, not point_usage.
+func (s *Store) BillingRange(ctx context.Context, f BillingFilter) (BillingUsage, error) {
+	w := &whereBuilder{}
+	if f.Profile != "" {
+		w.add("profile = ?", f.Profile)
+	}
+	if f.UserKey != "" {
+		w.add("user_key = ?", f.UserKey)
+	}
+	if f.From != "" {
+		w.add("date >= ?", f.From)
+	}
+	if f.To != "" {
+		w.add("date <= ?", f.To)
+	}
+	q := w.query(`SELECT COALESCE(SUM(billing_weighted_tokens),0), COALESCE(SUM(requests),0) FROM usage_daily`)
+	var u BillingUsage
+	err := s.DB.QueryRowContext(ctx, s.rebind(q), w.args...).Scan(&u.Used, &u.Requests)
+	return u, err
+}
+
+// SumPointCheckInPoints sums point check-ins inside a date window.
+func (s *Store) SumPointCheckInPoints(ctx context.Context, userKey, from, to string) (points, weighted int64, err error) {
+	w := &whereBuilder{}
+	w.add("user_key = ?", userKey)
+	if from != "" {
+		w.add("date >= ?", from)
+	}
+	if to != "" {
+		w.add("date <= ?", to)
+	}
+	q := w.query(`SELECT COALESCE(SUM(points),0), COALESCE(SUM(billing_weighted_tokens),0) FROM point_check_ins`)
+	err = s.DB.QueryRowContext(ctx, s.rebind(q), w.args...).Scan(&points, &weighted)
+	return points, weighted, err
+}
+
 // --- quota requests --------------------------------------------------------
 
 // QuotaRequest is a member request for extra quota.

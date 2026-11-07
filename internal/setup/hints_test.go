@@ -30,10 +30,10 @@ func fixtureConfig() *config.Config {
 	return &config.Config{
 		Profiles: map[string]*config.Profile{
 			"cc-direct": {
-				Name:          "cc-direct",
-				Suffix:        "d1",
-				Protocol:      config.ProtocolAnthropic,
-				ModelAliases:  map[string]string{"claude-direct": "up-direct", "claude-shared": "up-shared-a"},
+				Name:         "cc-direct",
+				Suffix:       "d1",
+				Protocol:     config.ProtocolAnthropic,
+				ModelAliases: map[string]string{"claude-direct": "up-direct", "claude-shared": "up-shared-a"},
 				Users: map[string]*config.ProfileUser{
 					keyAlice: {}, keyDave: {},
 				},

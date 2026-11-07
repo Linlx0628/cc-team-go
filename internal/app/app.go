@@ -21,6 +21,7 @@ import (
 	"cc-team-go/internal/gateway"
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/platform"
+	"cc-team-go/internal/policy"
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
 	"cc-team-go/internal/upstreamquota"
@@ -104,11 +105,14 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Logger:     log,
 	})
 
+	eng := policy.New(func() *config.Config { return mgr.Current() }, a.Store, log)
 	gw, err := gateway.New(func() *config.Config { return mgr.Current() }, gateway.Deps{
 		Recorder:      usageRecorder{st: a.Store},
 		ErrorRecorder: errorRecorder{st: a.Store},
 		Logger:        log,
 		State:         st,
+		Policy:        eng,
+		RateSelector:  eng,
 	})
 	if err != nil {
 		sqlDB.Close()
