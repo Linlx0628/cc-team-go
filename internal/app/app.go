@@ -26,6 +26,7 @@ import (
 	"cc-team-go/internal/mcp"
 	"cc-team-go/internal/member"
 	"cc-team-go/internal/notifier"
+	"cc-team-go/internal/observability"
 	"cc-team-go/internal/platform"
 	"cc-team-go/internal/policy"
 	"cc-team-go/internal/review"
@@ -59,6 +60,7 @@ type App struct {
 	Quota   *upstreamquota.Service
 	Review  *review.Service
 	MCP     *mcp.Server
+	Metrics *observability.Metrics
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
 
@@ -75,7 +77,8 @@ func Boot(configPath string, opts Options) (*App, error) {
 	mgr := config.NewManager(configPath, cfg)
 	log := platform.NewLogger(cfg)
 
-	a := &App{Config: mgr, Log: log}
+	a := &App{
+		Metrics: &observability.Metrics{}, Config: mgr, Log: log}
 
 	sqlDB, dialect, err := db.Open(cfg.Database)
 	if err != nil {
@@ -187,7 +190,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 func (a *App) Hooks() platform.Hooks {
 	return platform.Hooks{
 		Mount: func(mux *http.ServeMux) {
-			mux.Handle("/v1/", a.Gateway.Handler())
+			mux.Handle("/v1/", a.Gateway.Handler()) // keep raw: SSE flush/WS hijack must pass through
 			if a.Admin == nil && a.Member == nil {
 				return
 			}
@@ -203,7 +206,18 @@ func (a *App) Hooks() platform.Hooks {
 			if a.Admin != nil {
 				a.Admin.Register(adminMux)
 			}
-			mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("/metrics", a.Metrics.TextHandler)
+			mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+				if err := a.Hooks().Ready(); err != nil {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = w.Write([]byte(`{"status":"unready","error":"database unavailable"}`))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"ready"}`))
+			})
+			mux.Handle("/", a.Metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if a.MCP != nil && r.URL.Path == "/mcp" {
 					a.MCP.ServeHTTP(w, r)
 					return
@@ -213,7 +227,7 @@ func (a *App) Hooks() platform.Hooks {
 					return
 				}
 				adminMux.ServeHTTP(w, r)
-			}))
+			})))
 		},
 		Ready: func() error {
 			if a.DB == nil {
