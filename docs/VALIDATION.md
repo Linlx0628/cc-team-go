@@ -61,6 +61,10 @@ mock（非流式 <1ms、流式 6 个 SSE 事件）。命令：
 - 三角色冒烟：`cmd/cc-team` 单进程、`cmd/gateway`（仅数据面 + /health）、`cmd/admin`（控制面）、
   `cmd/worker`（后台任务）均可启动；review-worker 需要 git/OCR CLI 才能跑真实评审。
 - 前端 `pnpm typecheck / test / build / format:check` 通过；E2E（Playwright）2/2。
+- 端到端 HTTP 冒烟：`./scripts/e2e.sh --no-build` → passed 125 / failed 0 / skipped 3
+  （覆盖公共/管理读写含 CSRF/数据面 SSE+JSON/成员/MCP/记账落库/配额 429/`/{suffix}/v1/*` 旧入口）；
+  `./scripts/e2e.sh --no-build --postgres` 额外验证 PostgreSQL 18 建表与冒烟，见 `docs/e2e.md`。
+- golden 回放：`go test ./internal/golden` 14/14（旧版录制 fixture，含流式/失败切换/自愈/重试）。
 
 ## 4. 尚未覆盖
 
