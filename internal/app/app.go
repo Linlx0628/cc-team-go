@@ -152,6 +152,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Config:     review.FromCodeReviewConfig(cfg.CodeReview, port),
 		ServerPort: port,
 		Logger:     log,
+		Notifier:   reviewNotifier{n: a.Notify},
 	})
 	if err != nil {
 		sqlDB.Close()
@@ -161,12 +162,14 @@ func Boot(configPath string, opts Options) (*App, error) {
 
 	if opts.WithAdmin {
 		srv, err := admin.New(admin.Options{
-			Config:  mgr,
-			DB:      sqlDB,
-			Dialect: dialect,
-			Auth:    a.Auth,
-			Logger:  log,
-			Review:  a.Review,
+			Config:   mgr,
+			DB:       sqlDB,
+			Dialect:  dialect,
+			Auth:     a.Auth,
+			Logger:   log,
+			Review:   a.Review,
+			Store:    a.Store,
+			Notifier: a.Notify,
 		})
 		if err != nil {
 			sqlDB.Close()
