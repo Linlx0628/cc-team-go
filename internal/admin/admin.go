@@ -188,6 +188,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.review.register(mux)
 
 	// Browser routes: SPA files and history fallback.
+	s.RegisterMisc(mux)
+
 	mux.Handle("/", s.static)
 }
 
