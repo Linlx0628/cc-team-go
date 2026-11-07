@@ -286,7 +286,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 		rows.Close()
 	}
 
-	if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_hourly __WHERE__ GROUP BY date, hour`, "date >= ?"); rows != nil {
+	if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_hourly __WHERE__ GROUP BY date, hour`, "date >= ?", hourlyChartFloor(biztime.Now())); rows != nil {
 		hourly := out["hourly"].(map[string]map[string]statsHourly)
 		count := 0
 		_ = count
@@ -304,7 +304,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 		rows.Close()
 	}
 
-	if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "date >= ?"); rows != nil {
+	if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "date >= ?", wideFloor); rows != nil {
 		dm := out["dailyModels"].(map[string]map[string]map[string]statsModelDay)
 		for rows.Next() {
 			var date, key, model string
@@ -324,7 +324,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 		rows.Close()
 	}
 
-	if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "date >= ?"); rows != nil {
+	if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "date >= ?", wideFloor); rows != nil {
 		dc := out["dailyClients"].(map[string]map[string]map[string]statsModelDay)
 		for rows.Next() {
 			var date, key, client string
