@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"cc-team-go/internal/admin"
@@ -19,6 +20,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/gateway"
+	"cc-team-go/internal/member"
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/platform"
 	"cc-team-go/internal/policy"
@@ -48,6 +50,7 @@ type App struct {
 	Auth    *auth.Manager
 	Gateway *gateway.Gateway
 	Admin   *admin.Server
+	Member  *member.Server
 	Quota   *upstreamquota.Service
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
@@ -133,6 +136,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			return nil, errors.New("build admin server: " + err.Error())
 		}
 		a.Admin = srv
+		a.Member = member.New(member.Options{Config: mgr, Store: a.Store, Logger: log})
 	}
 
 	a.opts = opts
@@ -144,9 +148,28 @@ func (a *App) Hooks() platform.Hooks {
 	return platform.Hooks{
 		Mount: func(mux *http.ServeMux) {
 			mux.Handle("/v1/", a.Gateway.Handler())
-			if a.Admin != nil {
-				a.Admin.Register(mux)
+			if a.Admin == nil && a.Member == nil {
+				return
 			}
+			// The member API and the admin API share /api/*; ServeMux forbids
+			// registering the same pattern twice, so each gets its own mux and
+			// the member-owned paths are dispatched first (legacy semantics:
+			// member endpoints always identify the caller with a virtual key).
+			memberMux := http.NewServeMux()
+			if a.Member != nil {
+				a.Member.Register(memberMux)
+			}
+			adminMux := http.NewServeMux()
+			if a.Admin != nil {
+				a.Admin.Register(adminMux)
+			}
+			mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if a.memberOwns(r) {
+					memberMux.ServeHTTP(w, r)
+					return
+				}
+				adminMux.ServeHTTP(w, r)
+			}))
 		},
 		Ready: func() error {
 			if a.DB == nil {
@@ -158,6 +181,34 @@ func (a *App) Hooks() platform.Hooks {
 		},
 		Background: a.runBackground,
 	}
+}
+
+// memberOwns reports whether a request belongs to the member API mux. The two
+// surfaces share /api/*; a virtual key (or ?mine=1 on quota requests) selects
+// the member handler, mirroring the legacy server's dispatch.
+func (a *App) memberOwns(r *http.Request) bool {
+	if a.Member == nil {
+		return false
+	}
+	path := r.URL.Path
+	switch {
+	case strings.HasPrefix(path, "/api/my-"):
+		return true
+	case path == "/api/checkin" || strings.HasPrefix(path, "/api/checkin/"):
+		return true
+	case path == "/api/quota-request" || path == "/api/quota-request/status":
+		return true
+	case path == "/api/production/me":
+		return true
+	case path == "/api/quota-requests":
+		key := auth.ExtractVirtualKey(r)
+		if key != "" {
+			_, ok := a.Config.Current().Users[key]
+			return ok
+		}
+		return r.URL.Query().Get("mine") == "1"
+	}
+	return false
 }
 
 func (a *App) runBackground(ctx context.Context) error {

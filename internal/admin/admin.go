@@ -128,6 +128,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	// Reads: authenticated; safe methods do not require CSRF.
 	mux.Handle("GET /api/settings", s.adminRead(s.handleSettingsGet))
 	mux.Handle("GET /api/stats", s.adminRead(s.handleStats))
+	s.registerSetupRoutes(mux)
 	mux.Handle("GET /api/profile/export", s.adminRead(s.handleProfileExport))
 	mux.Handle("GET /api/audit-log", s.adminRead(s.handleAuditLog))
 
