@@ -49,7 +49,7 @@
 
 ## Codex 报 `remote compaction v2 expected exactly one compaction output item, got 0 from N output items`？
 
-这是 Codex 客户端在**上下文自动压缩**时对响应的校验：压缩响应必须是**恰好一个** `type:"compaction"` 的输出条目，而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 message。网关已做双向翻译（`lib/compact-bridge.mjs`，详见[代理机制](mechanism-proxy.md#websocket-通道codex-remote-compact)）：识别压缩请求后把响应里的 message 合成成 compaction 条目，回放时再翻译回 message 给上游 —— 正常情况下这个报错不会再出现。
+这是 Codex 客户端在**上下文自动压缩**时对响应的校验：压缩响应必须是**恰好一个** `type:"compaction"` 的输出条目，而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 message。网关已做双向翻译（Go 版实现位于 `internal/gateway/ws.go`，详见[代理机制](mechanism-proxy.md#websocket-通道codex-remote-compact)；Go 版该桥接仍在补齐，若仍报错请升级到最新版本）：识别压缩请求后把响应里的 message 合成成 compaction 条目，回放时再翻译回 message 给上游 —— 正常情况下这个报错不会再出现。
 
 若仍复现：① 确认客户端连的是本网关且走 WS 通道（`openai_base_url` 指向网关，见接入指南）；② 到「错误记录」看同时间点是否有该方案的上游 4xx/5xx；③ 有的 Codex 版本对同一连接内的多轮压缩更敏感，重开一个会话通常可绕过。
 
@@ -263,16 +263,17 @@ remote compact（会话压缩）是 Codex 的**私有服务端压缩协议，走
 
 ## 设置页打开很慢 / 保存后要等很久？
 
-慢的**不是服务器 CPU，也不是历史数据太多**：设置页整页渲染只查两次数据库，耗时只跟「成员数 × 方案数」成正比。真正的原因是浏览器要下载并解析一个很大的整页 HTML。
+> ⚠️ **Go 版面板是 SPA + JSON API**：不再由服务端一次性渲染整页 HTML，页面框架与静态资源先加载，数据再按接口拉取。旧版「整页 HTML 4.85MB」的问题在 Go 版不适用，但仍有两类成本：**接口返回的数据量**（成员数 × 方案数）与**前端渲染的表格行数**。
 
-- **进设置页慢**：这是服务端一次性渲染的整页 HTML，体积随成员数线性增长（每个成员约 +4.8KB：两张用户表格 + 内联的页面状态 JSON），1000 个成员时单页约 **4.85MB、5 万个 DOM 节点**。网关已对 HTML 自动 gzip（4.85MB → 约 170KB；在 20Mbps + 40ms 的模拟链路上，文档下载从 1.97s 降到 0.07s，整页 load 从 2.13s 降到 0.30s）。⚠️ 压缩**不减少 DOM 节点数**，解析与布局那 ~0.3s 仍在，所以成员/方案数是最直接的成本来源。口径见[面板响应压缩](mechanism-proxy.md#面板响应压缩html-与-api)。
-- **保存后「先切回方案详情 → 等一会 → 才提示成功 → 跳回用户管理」**：那是**整页重载**造成的，不是保存慢（实测 1000 个成员时保存接口本身只要十几毫秒）。现在只改数值/名字的保存（用户管理「保存全部」、删除用户、额度池保存 / 重命名）已改成**就地生效**：视图不跳走、右下角立即提示。新建 / 删除额度池、方案增删改、方案组与调度等**结构性变更**仍会整页重载 —— 那些会改动服务端渲染出来的整块结构（侧栏列表、下拉选项），重载后会自动回到原视图。
-- **自查方法**：DevTools → Network，打开设置页看 `/settings` 这一行。`Size`（解压后）远大于 `Transferred`（实际传输）说明压缩生效；两者相等或响应头没有 `Content-Encoding: gzip`，说明中间层（nginx / CDN）把编码剥掉了。再切到 Timing 看时间花在 `Content Download` 还是 `TTFB`（网关自身 TTFB 只有几十毫秒）。
-- **还想更快**：合并长期不用的方案、清理已离职成员（这两项直接决定页面体积）；另外别在 nginx 上再开 `gzip on`（网关已自行压缩，见[部署](deploy.md)）。
+- **进设置页慢**：先看 DevTools → Network 里 `/api/settings` 的 Size 与耗时。Go 版**没有内置 gzip**，JSON 按原字节传输；请在前置 nginx 开 `gzip on; gzip_types application/json;`（注意 `index.html` 不缓存 + hash 资源长缓存）。SSE 流式响应不能压缩。
+- **保存后卡顿**：Go 版面板是 SPA，保存走 JSON 接口后由前端更新视图；如果仍感觉整页刷新，多为前端重新拉取全量设置数据（`GET /api/settings`）导致，可先看接口耗时。
+- **还想更快**：合并长期不用的方案、清理已离职成员（成员/方案数直接决定 `GET /api/settings` 的体积与表格渲染量）。
+
+**排查压缩是否生效**：DevTools → Network 看 `/api/settings` 响应头是否有 `Content-Encoding: gzip`；没有说明前置反代未开 gzip（Go 版自身不压缩，见 [面板响应压缩](mechanism-proxy.md#面板响应压缩)）。
 
 ## 忘记管理密码？
 
-`config.json` 的 `dashboardPassword` 字段就是后台密码，改完重启服务。
+后台密码在 `config.yaml` 的 `admin.passwordHash`（scrypt 哈希）里；首次部署也可用环境变量 `CC_ADMIN_PASSWORD`，启动时自动哈希写入并清空明文。改完重启服务。
 
 ## 误清空了数据？
 
@@ -294,15 +295,17 @@ remote compact（会话压缩）是 Codex 的**私有服务端压缩协议，走
 
 ## 开了上游请求压缩后，某上游报 400 / 乱码怎么办？
 
-上游请求体压缩（`proxy.upstreamRequestGzip`）默认 `auto`：网关会先发一个几百字节的探测请求确认上游接受 gzip 再启用。仍可能撞上两类残余情况，都有自动保险：
+上游请求体压缩在 Go 版是**内置的机会压缩**：请求体 ≥ 4KB 且压缩后更小才发 gzip（`BestSpeed`），没有开关、也没有探测请求。仍可能撞上两类残余情况，都有自动保险：
 
-1. **探测通过但真实请求被拒**——同一请求会**自动重发一次明文**，你不会看到这个 400；同一方案累计两次后自动停用压缩，6 小时后重探
-2. **上游返回 200 但内容异常**（极罕见）——把 `config.json` 里 `proxy.upstreamRequestGzip` 改成 `"off"` 一键全体明文即可回退，改完无需重启（每请求热读）
+1. **真实请求被拒**——上游返回 400/415/422 且命中「编码不支持」指纹时，同一请求会**自动重发一次明文**，你不会看到这个 400；该方案随即停用压缩 **6 小时**（状态记在共享状态里，多实例一致）
+2. **上游返回 200 但内容异常**（极罕见）——Go 版没有 `proxy.upstreamRequestGzip` 开关，无法手动关闭；遇到时请先停用该上游方案，并反馈给维护者
 
-判断依据可看管理面板「今日出网」卡片的 `↑` 是否明显下降、以及 `logs/requests-*.log` 里该方案行的 `upB` 值。
+判断依据可看管理面板「今日出网」卡片的 `↑` 是否明显下降，以及网关 JSON 日志里该方案的上游请求记录。
 
 ## 客户端收到 503「upload budget exceeded」是什么？
 
-这是[单请求上传预算](mechanism-proxy.md#单请求上传预算)触发的保护：同一个请求的重试 × failover 已把请求体上传了太多次（默认 8 次，或字节量超过 首传 × 4 / 8MB 取大），网关不再继续往一个正在故障的上游反复发送 MB 级请求体，直接返回 503 + `Retry-After: 30`。**Claude Code / Codex 对 5xx 会自动指数退避重试**，通常等 30 秒后自行恢复。
+这是[单请求上传预算](mechanism-proxy.md#单请求上传预算)的保护：同一个请求的重试 × failover 已把请求体上传了太多次（默认 8 次，或字节量超过 首传 × 4 / 8MB 取大），网关不再继续往一个正在故障的上游反复发送 MB 级请求体，直接返回 503 + `Retry-After: 30`。**Claude Code / Codex 对 5xx 会自动指数退避重试**，通常等 30 秒后自行恢复。
 
-频繁出现说明上游在持续故障（或重试参数调得过激）——去错误记录看具体方案的上游状态。想临时关掉：`config.json` 里 `proxy.uploadBudgetAttempts` 改 `0`。
+> ⚠️ Go 版当前**尚未接入上传预算计数**（配置项保留但不会触发），一般不会出现这个 503；万一被上游/前置代理返回 413，请查上游请求体大小限制。
+
+频繁出现说明上游在持续故障（或重试参数调得过激）——去错误记录看具体方案的上游状态。Go 版无需也无法调整 `proxy.uploadBudgetAttempts`（计数未接入）。

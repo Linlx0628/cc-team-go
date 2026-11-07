@@ -2,6 +2,13 @@
 
 本页讲的是**服务商账上还剩多少**——各平台的套餐用量窗口（5 小时 / 每周 / 每月）与账户余额。它是**只读的对账工具**，与本站自己的额度池（[配额与计费机制](mechanism-quota.md)）是两套互不影响的账：上游余额查不到、查失败或已经归零，都**不会**让本站放行或拦截任何请求，本站仍然按额度池判定配额。
 
+> ⚠️ **Go 版差异（先读）**
+> - 平台查询为 Go 原生实现（`internal/upstreamquota/defs.go` 起，共 **21 个内置平台**），快照缓存落共享状态（`kv_meta`/Redis），多实例一致；
+> - **控制台登录桥尚未迁移**：`/api/upstream-quota/console-login/{start,poll,clear}` 返回 **501**，「一键获取令牌」按钮不可用；
+> - **不读取本机 CLI 登录态文件**（旧版的 `~/.bailian/config.json`、`~/.local/share/opencode/auth.json`、`~/.aliyun` 兜底在 Go 版不存在）；
+> - **Bailian AccessKey → 控制台令牌的自动换取尚未实现**：百炼个人版 / Coding Plan 请在本机取令牌后手工粘贴；团队版与云账户余额走官方 OpenAPI（AK/SK）；
+> - 凭据以**明文**存 `config.yaml` 的 `upstreamQuota` 段。
+
 ## 在哪里看
 
 | 位置 | 看什么 |
@@ -20,9 +27,9 @@
 | Plan | 智谱 GLM / GLM Coding Plan | 5 小时窗口、周窗口、MCP 每月额度、账户余额 | API Key（国内站裸 Key / 国际站 Bearer，可选组织、项目 ID） | 私有（experimental） |
 | Plan | MiniMax | Token Plan 用量 | API Key | 私有（experimental） |
 | Plan | Claude 订阅（Claude Code） | 5 小时 / 7 天窗口用量 | OAuth Token（`sk-ant-oat…`，不是普通 API Key） | 私有（experimental） |
-| Plan | 阿里云百炼 Token Plan | **个人版**：套餐月额度已用 %、重置时间、Harness 权益用量；**席位制团队版**：席位数量、每类席位的 Credits 总量 / 剩余、逐席位（成员）剩余 | 控制台令牌（个人版，卡片页脚「一键获取令牌」；留空时自动读本机 `~/.bailian/config.json`，或给 AccessKey 加 `modelstudio:GenerateCLIAccessToken` 权限由平台自动换取 / 自动续期）+ AccessKey ID / Secret（团队版席位，可复用「阿里云账户余额」那份） | 个人版走控制台网关；团队版走官方 OpenAPI（Model Studio 2026-02-10，ACS3-HMAC-SHA256） |
+| Plan | 阿里云百炼 Token Plan | **个人版**：套餐月额度已用 %、重置时间、Harness 权益用量；**席位制团队版**：席位数量、每类席位的 Credits 总量 / 剩余、逐席位（成员）剩余 | 控制台令牌（个人版，**需手工粘贴**）+ AccessKey ID / Secret（团队版席位，可复用「阿里云账户余额」那份） | 个人版走控制台网关；团队版走官方 OpenAPI（Model Studio 2026-02-10，ACS3-HMAC-SHA256） |
 | Plan | 阶跃星辰 Step Plan | **Coding Plan**：5 小时 / 每周窗口；**Token Plan（Credit）**：月度 Credit 剩余 / 总量、加油包、Credits 到期日；套餐名（Plus / Mini） | 控制台令牌（Oasis-Token，从浏览器 Cookie 复制一次） | 私有（控制台内部接口，experimental，默认关闭） |
-| Plan | OpenCode Go / Go Plus | 5 小时（rolling）/ 每周 / 每月三个窗口的已用百分比与重置时间 | Go 套餐 API Key；**留空则自动读本机** `~/.local/share/opencode/auth.json` 的登录态 | 官方 `GET /zen/go/v1/usage`（2026-08-11 起） |
+| Plan | OpenCode Go / Go Plus | 5 小时（rolling）/ 每周 / 每月三个窗口的已用百分比与重置时间 | Go 套餐 API Key（**必填**；Go 版不读本机登录态文件） | 官方 `GET /zen/go/v1/usage`（2026-08-11 起） |
 | 余额 | DeepSeek | 总余额（赠金 + 充值） | API Key | 官方 `GET /user/balance` |
 | 余额 | 阶跃星辰 StepFun | 预付费账户可用余额 | API Key | 官方 `GET /v1/accounts`（Step Plan 套餐额度只在控制台，见上表「阶跃星辰 Step Plan」） |
 | 余额 | 月之暗面 Kimi | 可用 / 代金券 / 现金余额 | API Key | 官方 `GET /v1/users/me/balance` |
@@ -36,7 +43,7 @@
 | 余额 | 硅基流动 SiliconFlow | **可用余额**（现金 + 代金券合计）+ 每张代金券的剩余 / 面额 / 有效期（CNY） | 控制台会话令牌（`__SF_auth.session-token`）+ 账号 ID（`x-subject-id`） | 控制台 walletd 接口（`/api/v1/subject/profile` + `/api/v1/subject/wallets?stage=3`，私有 experimental）。官方 `GET /v1/user/info` **已于 2026 年初下线**（410 + code 20092），见下节 |
 | 余额 | 小米 MiMo 开放平台 | 账户余额（现金 + 赠送，CNY） | 控制台 Cookie 整段（`userId` + 三段 `api-platform_*`） | 控制台内部接口 `GET /api/v1/balance`（私有 experimental，见[下节](#小米-mimo-开放平台官方没有余额接口直接读控制台的)） |
 | Plan | 腾讯云 TokenHub Coding Plan | 5 小时 / 每周 / 每订阅月用量 | — | 官方只在控制台展示，无 API |
-| Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」**共用同一份**，卡片页脚「一键获取令牌」；留空时自动读本机 `~/.bailian/config.json`）+ `AccessKey ID` / `Secret`（**可选**：留空也能查；填了就能在没有令牌 / 令牌过期时自动换取，可复用「阿里云账户余额」那份） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
+| Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」**共用同一份**，需先手工粘贴）+ `AccessKey ID` / `Secret`（**可选**：Go 版暂未实现自动换取，建议直接用令牌；可复用「阿里云账户余额」那份） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
 | Plan | 腾讯 CodeBuddy | 套餐与用量 | — | 官方只在网页展示 |
 
 - 面板上只有两个分区：**Plan**（订阅套餐 / 套餐窗口 / 只能在控制台看的套餐）与**余额**（充值余额 / 账户余额 / 中转站钱包）。分区归属是一张显式的表（代码里的 `BUCKET_OF`），**每个平台都必须写明**——漏写会默认落到「余额」，所以测试里有一条「每个平台都要显式归属」的断言。
@@ -167,7 +174,7 @@
 - **NewAPI**：它**没有「凭据来源」三态**，要自己填「**系统访问令牌**」（控制台「个人设置 → 生成系统访问令牌」），另外填数字**用户 ID**（会作为 `New-Api-User` 头发过去）；「显示名」留空 = 用类型名。`sk-` 开头的中转 Key 在这里**不管用**，那是模型调用用的。
 - **Sub2API 必须选方案**（地址与 Key 都从方案来，想换地址就换方案或改方案的接入点）；NewAPI 可以只填「接入点覆盖」手写站点地址、不必选方案。
 
-**OpenCode Go** 是唯一会读本机文件的平台：没填 Key 时自动读 `$XDG_DATA_HOME/opencode/auth.json`（默认 `~/.local/share/opencode/auth.json`）里 `opencode-go` 段的 key —— 机器上已经在用 opencode，就不用再手抄一遍；读到就用，读不到才算「未配置」。
+**OpenCode Go** 在旧版会读本机 opencode 登录态；**Go 版不读任何本机文件**，必须在卡片里手填 Go 套餐 API Key，否则视为「未配置」。
 
 每行平台卡片展开后的「**高级：接入点覆盖 / 显示名**」里还有一格「**接入点覆盖**」，默认**留空 = 官方地址**。它替换的是**域名部分**，路径仍按官方接口拼（`你填的地址` + 官方路径，自动去掉结尾多余的 `/`）。「显示名」用来把卡片标题改成你自己认得的名字（留空 = 平台原名）：
 
@@ -185,7 +192,7 @@
 
 | 你的套餐 | 数据在哪 | 要什么凭据 | 卡片上看到 |
 |---|---|---|---|
-| **个人版**（控制台「Token Plan → 我的订阅」显示的 Lite / Essential / Standard / Pro，一个月限额） | 百炼**控制台网关**（控制台页面自己调的接口，`zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage`；套餐本身走 `…/personal/api/v2/subscription`） | **控制台令牌** —— 卡片页脚「一键获取令牌」，见下面的获取办法 | 「套餐月额度 0.27%」+「重置 11-15」；如果套餐带 Harness 权益，还会多出几行权益用量（剩 x / 共 y）；另有一行套餐信息 `Standard · 生效中 · 到期 2027-01-15（剩 92 天）` |
+| **个人版**（控制台「Token Plan → 我的订阅」显示的 Lite / Essential / Standard / Pro，一个月限额） | 百炼**控制台网关**（控制台页面自己调的接口，`zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage`；套餐本身走 `…/personal/api/v2/subscription`） | **控制台令牌** —— 粘贴获得（旧版卡片页脚有一键按钮，Go 版不可用），见下面的获取办法 | 「套餐月额度 0.27%」+「重置 11-15」；如果套餐带 Harness 权益，还会多出几行权益用量（剩 x / 共 y）；另有一行套餐信息 `Standard · 生效中 · 到期 2027-01-15（剩 92 天）` |
 | **席位制团队版**（控制台「组织与成员 → 席位管理」里给成员分配席位） | 官方 OpenAPI（`GetSubscriptionStats` / `GetSubscriptionSeatDetails`） | **AccessKey ID / Secret**（可复用「阿里云账户余额」那份） | 「标准席位 Credits」等：总量 / 剩余 / 席位占用 / 订阅到期 |
 
 个人版各档的月限额（官方表，单位 Credits）：Lite `11,500` / Essential `25,500` / **Standard `45,000`** / Pro `180,000`。**控制台接口只给百分比**，所以我们照原样显示百分比：
@@ -212,22 +219,18 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 
 **怎么拿控制台令牌**（只需一次，浏览器里点一下）：
 
-1. **面板里点一下就行**（推荐）：设置页 → 上游额度 → **阿里云百炼 Token Plan** 卡片页脚点「**一键获取令牌**」→ 浏览器弹出百炼控制台的授权页（已登录就点一下授权）→ 令牌自动回填到「控制台令牌」格里，卡片随即开始读数。
+1. **面板一键授权（Go 版不可用）**：旧版可在设置页 → 上游额度 → **阿里云百炼 Token Plan** 卡片页脚点「**一键获取令牌**」，在浏览器里完成授权并自动回填。**Go 版该桥接未迁移**（`/api/upstream-quota/console-login/*` 返回 501），请用第 2 条或第 4 条在本机取令牌后手工粘贴。
 
-   原理与官方 CLI 一样：面板生成一次性随机 `state`，把回调地址写成**你浏览器正在访问的这个面板地址**（`http://<你看到的地址>/?state=<state>`），然后打开控制台的 `/console-login` 授权页；页面把 `access_token` POST 回这个地址，面板校验 `state` 后直接写进自己的配置（**不依赖 `~/.bailian`，也不读你的浏览器数据**）。回调只认本次的 `state`（不对一律 400），会话只在内存里、10 分钟自动清掉。
+   （旧版原理：面板用一次性 `state` 打开控制台 `/console-login` 授权页并接收回调，令牌写入面板配置；Go 版不再提供该功能，无需关心回环地址与混合内容问题。）
 
-   ⚠️ **这个按钮只在「浏览器地址栏是回环地址」时管用**：`http://127.0.0.1:6789` 或 `http://localhost:6789`（面板就在本机，或 `ssh -L 6789:127.0.0.1:6789` 隧道转发过来）。
-
-   原因是控制台授权页的回调地址是**硬编码 http 的**——它的前端 bundle 里写死了 `fetch("http://".concat(notice), …)`（`https://g.alicdn.com/bailian-fe/bailian-cli-login/0.0.6/main.js`），而浏览器只对**回环地址**（`127.0.0.1` / `localhost` / `[::1]`）豁免 https 页面的混合内容拦截。所以拿 `http://<局域网IP>:6789` 甚至 `https://<域名>` 打开面板时，浏览器会**直接把这个 POST 拦在本地**：控制台那侧看起来「授权成功」，面板这侧永远停在「等待授权」→ 改用第 2 / 3 条。
-   （面板现在会在按钮下方提前标红说明这一点；如果你就是想用域名访问，可以配 SSH 隧道并把「**令牌回调地址**」填成 `127.0.0.1:6789`。）
 2. **面板在服务器上、又没给 RAM 权限**：在**你自己的电脑**上跑仓库里的自取脚本，它把令牌打印出来，你粘到「控制台令牌」格：
 
    ```bash
-   node tools/bailian-console-login.mjs            # 国内站；国际站加 --intl，不想自动开浏览器加 --no-open
+   npx -y bailian-cli auth login --console         # 国内站；国际站加 --intl
    ```
 
-   它在你本机 `127.0.0.1` 开一次性回调端口（15 分钟），拿到令牌直接打印，不依赖面板、不依赖 CLI。
-3. **用完就忘的自动路线**：给这把 AccessKey 对应的 RAM 用户加 `modelstudio:GenerateCLIAccessToken` 权限后，平台会用官方那条 OpenAPI **自动换一条新令牌**；令牌过期时（网关回 `NotLogined`）也会自动换一条再查一次，你基本不用再管。缺这个权限点时卡片红字会直接写明缺哪个权限点（实测默认那把子账号就是 403 `AccessDenied`）。
+   它在本机完成登录，令牌写入 `~/.bailian/config.json` 的 `access_token`；把它复制出来粘到「控制台令牌」格（Go 版不自动读该文件）。
+3. **自动换取（Go 版未实现，以下为旧版/目标语义）**：旧版给 AccessKey 对应的 RAM 用户加 `modelstudio:GenerateCLIAccessToken` 权限后，平台会用官方 OpenAPI 自动换取/续期令牌。**Go 版尚未实现**，请按第 2 / 4 条手工粘贴（令牌小时级有效，过期需重取）。
 
    ```text
    POST https://modelstudio.cn-beijing.aliyuncs.com/modelstudio/cli/generateAccessToken
@@ -236,22 +239,14 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
    ```
 
    > ⚠️ **换得到 ≠ 读得到**（2026-10-15 实测）：只加 `modelstudio:GenerateCLIAccessToken` 时，换取接口会 200 并真的返回令牌，但那个令牌打到控制台网关会被判 **`BailianGateway.Team.NotAuthorised`** —— 它代表的账号（实测那把 AK 是 RAM 子账号 `finance-staff`）**不在百炼的控制台团队 / 业务空间里**。这个报错说明「令牌被认了、但没有团队授权」，和过期（`NotLogined`）是两码事。要让第 3 条真的通，这个 RAM 用户还得有百炼控制台侧的权限：在百炼「业务空间 → 成员管理」里把它加成成员，或给主账号 / 有百炼控制台权限的 AK。只加权限点的话，请用第 2 条（自己电脑上跑脚本粘令牌）。
-4. **CLI 路线**：本机跑 `npx -y bailian-cli auth login --console`，令牌落到 `~/.bailian/config.json` 的 `access_token`。平台的「控制台令牌」留空时会自动读这个文件。
-5. **纯手工路线**：把拿到的 `access_token`（36 位左右）粘进「**控制台令牌**」格（密码型输入框，只存在本机 `config.json`，快照接口不回传）。
+4. **CLI 路线**：本机跑 `npx -y bailian-cli auth login --console`，令牌写入 `~/.bailian/config.json` 的 `access_token`；**Go 版不读取该文件**，请把 `access_token` 复制到「控制台令牌」格。
+5. **纯手工路线**：把拿到的 `access_token`（36 位左右）粘进「**控制台令牌**」格（密码型输入框，存在 `config.yaml` 的 `upstreamQuota`，快照接口不回传）。
 6. 想换账号 / 换区域：`BAILIAN_CONFIG_DIR` 可以指定另一个配置目录；设置页的「控制台区域」默认 `cn-beijing`，海外站填 `ap-southeast-1`。
-7. **「令牌回调地址」（可选）**：只在你「用域名/IP 访问面板、同时又在本地开了 SSH 隧道」时才需要 —— 填 `127.0.0.1:6789`，授权页就会把令牌送回你本机的隧道入口，而不是送回那个收不到回调的域名。留空＝用浏览器地址栏里的那个地址。
+7. **「令牌回调地址」（仅旧版一键授权用）**：Go 版不提供一键授权，本项可忽略。
 
-**部署在 Linux 服务器上，能用「一键获取令牌」吗？** 取决于你从哪访问面板：
+**部署在 Linux 服务器上，能用「一键获取令牌」吗？** Go 版**不能**——控制台登录桥未迁移（`/api/upstream-quota/console-login/*` 返回 501），设置页上所有「一键获取令牌」按钮都不可用。请在能上网的电脑上执行 `npx -y bailian-cli auth login --console`（或从控制台登录态里复制 `access_token`），再把令牌粘到「控制台令牌」格。旧版的「令牌回调地址」选项在 Go 版无意义，可忽略。
 
-| 你怎么访问面板 | 一键获取令牌 | 走哪条 |
-|---|---|---|
-| 浏览器开 `http://127.0.0.1:6789`（面板就在本机） | ✅ 能 | 第 1 条 |
-| `ssh -L 6789:127.0.0.1:6789 user@服务器` 后浏览器开 `http://127.0.0.1:6789` | ✅ 能（回调经隧道回到你本机） | 第 1 条 |
-| 浏览器开 `http://<服务器IP>:6789`（局域网 IP / 裸 HTTP） | ❌ 不行（混合内容：https 授权页 → 非回环的 http 地址被拦） | 第 2 条（自己电脑上跑脚本，最稳）或第 3 条（加 RAM 权限 + 把这个子账号加进百炼业务空间） |
-| 浏览器开 `https://<域名>`（反向代理 + 证书） | ❌ 也不行（原因同上：授权页固定发 http，浏览器只豁免回环地址） | 同上；或配隧道 + 「令牌回调地址」= `127.0.0.1:6789` |
-| 服务器上没浏览器 / 无人值守 | — | 第 3 条（配权限点 **且** 把这个 RAM 用户加进百炼业务空间，之后全自动；只加权限点会换来令牌但被网关判 `Team.NotAuthorised`） |
-
-实测：浏览器里点一下授权就拿到令牌，接口随即返回真实数字（`per1MonthPercentage` 驱动「套餐月额度」）。
+旧版一键授权仅在「浏览器访问回环地址（本机或 SSH 隧道）」时可用；服务器 IP / 域名访问会因混合内容被浏览器拦截——这些限制在 Go 版已不适用，因为该功能本身不可用。
 
 **令牌能活多久？** 官方不公开、也不落盘（CLI 源码里没有任何过期字段，只有被 `NotLogined` 打回来才知道），实测有效窗口是**小时级**：
 
@@ -260,13 +255,13 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 | 授权后 ~40 分钟内 | ✅ 正常读数（`per1MonthPercentage` / Harness 权益都返回） |
 | 约 2 小时后 | ❌ 两个接口都回 `NotLogined`（本地面板与服务器面板同时失效，说明是令牌本身过期，不是某台机器的问题） |
 
-所以**服务器上的长期方案是第 3 条**（`modelstudio:GenerateCLIAccessToken` 权限点 → 平台自动换取/续期）；只靠手工粘贴令牌的话，一天要补好几次。
+所以**服务器上的长期方案**在旧版是第 3 条（`modelstudio:GenerateCLIAccessToken` 权限点 → 平台自动换取/续期）；**Go 版没有自动换取**，只能定期重新粘贴令牌（团队版/余额可改用官方 OpenAPI 的 AK/SK）。
 
 > ⚠️ 自己看这个数字的位置：控制台 → **Token Plan → 我的订阅**（国内站 `bailian.console.aliyun.com/cn-beijing/subscription/token-plan`，国际站 `modelstudio.console.alibabacloud.com/ap-southeast-1/subscription/token-plan`）。
 > ⚠️ 控制台令牌按**个人账号**签发，看到的月额度就是这个账号的；它是控制台登录态，**权限比 AccessKey 大**，别再填到别处或分享出去。
-> ⚠️ 令牌**是控制台登录态，会过期**（不是永久凭据，官方 CLI 也不存过期时间）：失效后网关回 `NotLogined`，界面提示「控制台令牌已失效或被拒绝」，按上面第 1 / 2 / 3 条任意一条重取即可。想彻底免手工就配第 3 条（`modelstudio:GenerateCLIAccessToken` 权限点），之后过期会自动换新。
+> ⚠️ 令牌**是控制台登录态，会过期**（不是永久凭据，官方 CLI 也不存过期时间）：失效后网关回 `NotLogined`，界面提示「控制台令牌已失效或被拒绝」，按上面第 1 / 2 / 3 条任意一条重取即可。Go 版没有自动换取，过期后请重新粘贴令牌。
 
-> ⚠️ 凭据以**明文**存在 `config.json` 的 `upstreamQuota` 里（与 SMTP 密码、webhook 密钥同一套处理方式），靠设置页的密码门保护；查询结果的快照接口不回传密钥，页脚只显示**末 4 位**。给云平台配 Key 时，建议单开一个只带下述只读权限的 RAM/子账号：
+> ⚠️ 凭据以**明文**存在 `config.yaml` 的 `upstreamQuota` 里（与 SMTP 密码、webhook 密钥同一套处理方式），靠设置页的密码门保护；查询结果的快照接口不回传密钥，页脚只显示**末 4 位**。给云平台配 Key 时，建议单开一个只带下述只读权限的 RAM/子账号：
 > - 阿里云账户余额：`QueryAccountBalance`，RAM 权限点写作 `bss:DescribeAcccount`（注意是**双 c**）
 > - 阿里云百炼 Token Plan：席位制团队版需要 `modelstudio:GetSubscriptionStats`（席位与 Credits）与 `modelstudio:GetSubscriptionSeatDetails`（逐席位明细）；**个人版不需要 RAM 权限**，只要控制台令牌（见上面「两张脸」）
 > - 腾讯云：`DescribeAccountBalance`（费用中心只读）
@@ -276,22 +271,22 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 
 ### 阿里云百炼 Coding Plan：同一个控制台令牌，读三个窗口
 
-百炼的 **Coding Plan**（`sfm_codingplan_public_cn`，控制台「订阅 → Coding Plan」那一页）和 Token Plan 一样是**控制台登录态**才能读的接口，但**用的是同一份「控制台令牌」**——设置页 → 上游额度 → 阿里云百炼 Coding Plan 卡片页脚点「一键获取令牌」，或者直接把 Token Plan 那份令牌填进去（两处留空都会退到本机 `~/.bailian/config.json`）。
+百炼的 **Coding Plan**（`sfm_codingplan_public_cn`，控制台「订阅 → Coding Plan」那一页）和 Token Plan 一样是**控制台登录态**才能读的接口，但**用的是同一份「控制台令牌」**——设置页 → 上游额度 → 阿里云百炼 Coding Plan 的「控制台令牌」格直接填 Token Plan 那份令牌即可（Go 版不支持一键获取）。
 
 **拿令牌的四条路**（与 [Token Plan 那节](#阿里云百炼-token-plan两张脸个人版--席位制团队版)完全一样，因为就是同一份令牌）：
 
 | 路子 | 怎么做 | 适合谁 |
 |---|---|---|
-| 浏览器一键授权 | 卡片页脚「一键获取令牌」→ 控制台点授权 → 令牌自动回填 | 面板在**本机**（或经 `ssh -L 6789:127.0.0.1:6789` 隧道）访问时；用域名 / 局域网 IP 打开面板时这个按钮会被浏览器的混合内容拦截挡掉（控制台回调硬编码 http） |
-| 自己机器上取 | 在能上网的电脑上跑 `node tools/bailian-console-login.mjs`，把打印的 `access_token` 粘进「控制台令牌」 | 面板部署在服务器上、本机没浏览器回调 |
-| **AccessKey 自动换取** | 填写可选的两格 `AccessKey ID` / `AccessKey Secret`（**可复用「阿里云账户余额」那份**），给这个 RAM 用户加 `modelstudio:GenerateCLIAccessToken` 权限，**并且**让这个账号在百炼业务空间里有控制台权限（见下方 ⚠️） | 无人值守的服务器：没有令牌时自动换一条；令牌过期（`NotLogined`）时自动换一条**再重试一次**；只加了权限点但账号不在业务空间里时，换来也会被网关判 `Team.NotAuthorised` |
+| 浏览器一键授权（Go 版不可用） | 登录桥未迁移，接口返回 501 | 改用下面两条 |
+| 自己机器上取 | 在能上网的电脑上跑 `npx -y bailian-cli auth login --console`，把 `access_token` 粘进「控制台令牌」 | 服务器部署、本机取令牌最稳 |
+| ~~AccessKey 自动换取~~（Go 版未实现） | 旧版填两格 `AccessKey ID`/`Secret` 并给 RAM 用户加 `modelstudio:GenerateCLIAccessToken` 权限后自动换取/续期；**Go 版尚未实现**，请用上一行手工令牌 | — |
 | 手工粘贴 | 从浏览器开发者工具里抄 `access_token` | 临时排障 |
 
-**AccessKey 是可选的**：这张卡的主要凭据是控制台令牌，AK/SK 只是「服务器上自动换取 / 续期令牌」的手段——所以只填令牌、一格 AK/SK 都不填也能查（不会像普通云平台那样报「未配置 AccessKey ID / Secret」）；反过来，只填 AK/SK、不填令牌，第一次查询会先拿 AK/SK 换令牌。换到的令牌会**在内存里缓存 30 分钟**，Token Plan 与 Coding Plan **共用**这一份，所以两张卡连着查只会换一次。卡片右下角那行「凭据：…」写的是**这次实际用的凭据**：`控制台令牌` / `控制台令牌（AccessKey 自动换取）`——不是「AK/SK 是从哪张卡复用的」。
+**AccessKey 是可选的**：这张卡的主要凭据是控制台令牌，只填令牌、AK/SK 都不填也能查（不会报「未配置 AccessKey ID / Secret」）。⚠️ 旧版的「服务器上自动换取 / 续期」以及「换到的令牌内存缓存 30 分钟、Token Plan 与 Coding Plan 共用」等行为在 **Go 版均未实现**：只填 AK/SK 不填令牌会提示未配置，请粘贴令牌；团队版席位/余额请改用官方 OpenAPI 的 AK/SK 查询。
 
-**清除已存的令牌**：这张卡（以及 Token Plan）的「控制台令牌」格里只要存着东西，页脚就会多出一个「**清除控制台令牌**」按钮（在「一键获取令牌」旁边）。点一下把面板配置里那一格**删掉**并按新配置立刻重查，之后这张卡就走 AK/SK 自动换取 —— 只想用 AK/SK、不想再留一份（比如已经过期的）令牌时用它，免得每次刷新都「先拿旧令牌失败一轮、再换新的重试」。⚠️ 它只删**面板里存的**那一份；本机 `~/.bailian/config.json` 的兜底登录态不受影响。
+**清除已存的令牌**：这张卡（以及 Token Plan）的「控制台令牌」格里只要存着东西，页脚就会多出一个「**清除控制台令牌**」按钮（在「一键获取令牌」旁边）。点一下把面板配置里那一格**删掉**并按新配置立刻重查，⚠️ Go 版没有 AK/SK 自动换取，清除后请重新粘贴令牌；旧版「只删面板里那份、本机 CLI 登录态兜底」的行为在 Go 版已取消。
 
-> ⚠️ **自动换取的前提**（2026-10-15 实测）：`modelstudio:GenerateCLIAccessToken` 只决定「能不能换到令牌」，换来之后还要看这个账号**在不在百炼的控制台团队 / 业务空间里**。实测一把 RAM 子账号（`finance-staff`）只加了权限点时：换取接口 200 拿到令牌，但网关回 `BailianGateway.Team.NotAuthorised`（不是 `NotLogined`，说明令牌被认了、只是没有团队授权）。想让它通，就把这个 RAM 用户加进百炼「业务空间 → 成员管理」，或改用主账号 / 有百炼控制台权限的 AK；否则请用「本机跑 `tools/bailian-console-login.mjs` 粘令牌」这条。
+> ⚠️ **自动换取的前提**（旧版语义，Go 版未实现，保留作排障参考；2026-10-15 实测）：`modelstudio:GenerateCLIAccessToken` 只决定「能不能换到令牌」，换来之后还要看这个账号**在不在百炼的控制台团队 / 业务空间里**。实测一把 RAM 子账号（`finance-staff`）只加了权限点时：换取接口 200 拿到令牌，但网关回 `BailianGateway.Team.NotAuthorised`（不是 `NotLogined`，说明令牌被认了、只是没有团队授权）。想让它通，就把这个 RAM 用户加进百炼「业务空间 → 成员管理」，或改用主账号 / 有百炼控制台权限的 AK；否则请用「本机跑 `npx -y bailian-cli auth login --console` 粘令牌」这条。
 
 | 面板上看到 | 接口字段 | 说明 |
 |---|---|---|
@@ -359,7 +354,7 @@ Credit 套餐：优先按桶的绝对值加权 —— percent = (1 - Σcredit_re
 
 ⚠️ 这两个接口是**控制台内部接口**（社区逆向，官方随时可能改），所以这个平台在设置页里默认**关闭**、归类为 experimental：接口变了就先把开关关掉。
 
-⚠️ 令牌是**控制台登录态，权限比 API Key 大**（能操作你账号下的东西），只填在本机设置页里，别分享给别人。它和 API Key 一样以**明文**存在 `config.json` 的 `upstreamQuota` 里。
+⚠️ 令牌是**控制台登录态，权限比 API Key 大**（能操作你账号下的东西），只填在本机设置页里，别分享给别人。它和 API Key 一样以**明文**存在 `config.yaml` 的 `upstreamQuota` 里。
 
 ### 硅基流动：官方余额接口下线了，改读控制台 walletd（现金 + 代金券）
 
@@ -397,7 +392,7 @@ header: x-subject-id: <账号 ID>        # 缺了服务端回 400 validate error
 
 ⚠️ **会话会过期**：`__SF_auth.session-token` 是控制台登录态，过期后服务端回 401，卡片提示「控制台令牌可能已过期：重新登录控制台，复制一份新的」。硅基流动**没有**阶跃星辰那种自动续期（它没有暴露 RefreshToken 接口给网页版）。
 
-⚠️ 控制台会话**权限比 API Key 大**（能操作账号下的东西），只填在本机设置页里即可；和 API Key 一样以**明文**存在 `config.json` 的 `upstreamQuota` 里。
+⚠️ 控制台会话**权限比 API Key 大**（能操作账号下的东西），只填在本机设置页里即可；和 API Key 一样以**明文**存在 `config.yaml` 的 `upstreamQuota` 里。
 
 ⚠️ 这两个接口是**控制台内部接口**（社区逆向，官方随时可能改），所以归为 experimental；接口一变就把这个平台的开关关掉。
 
@@ -438,7 +433,7 @@ cookie: userId=<数字账号ID>; api-platform_serviceToken=…; api-platform_slh
 
 ⚠️ **会话会过期**：这份 Cookie 就是控制台登录态，过期后接口回 `HTTP 401` + `loginUrl`，卡片提示「控制台登录态已失效或 Cookie 不全：重新登录控制台，整段复制 Cookie 请求头」——重新登录、再粘一份新的即可。
 
-⚠️ 登录态 Cookie **权限比 API Key 大**（等于你浏览器里的账号会话），只填在本机设置页里，别分享给别人；和其它凭据一样以**明文**存在 `config.json` 的 `upstreamQuota` 里。
+⚠️ 登录态 Cookie **权限比 API Key 大**（等于你浏览器里的账号会话），只填在本机设置页里，别分享给别人；和其它凭据一样以**明文**存在 `config.yaml` 的 `upstreamQuota` 里。
 
 ⚠️ 这是**控制台内部接口**（逆向所得，官方随时可能改），所以归为 experimental；接口一变就把这个平台的开关关掉。另外实测它的响应**可能带短期缓存**（同一份凭据偶尔会短暂拿到上一个成功响应），刚充值 / 扣款后数字没变的话等几分钟再刷新。
 
@@ -479,9 +474,9 @@ cookie: userId=<数字账号ID>; api-platform_serviceToken=…; api-platform_slh
 | 火山三个接口都 `HTTP 401` + `SignatureDoesNotMatch` | AK/SK 抄错或不成对（AK 应是 `AKLT` 开头，SK 一长串以 `=` 结尾），换成火山控制台「访问密钥」里的值 |
 | 阿里云 `Code: NotAuthorized / This API is not authorized for caller` | AK/SK 本身有效，但该 RAM 用户**没有 BSS 权限**：给它加 `AliyunBSSReadOnlyAccess` 或权限点 `bss:DescribeAcccount`（注意双 c） |
 | 百炼 Token Plan `HTTP 403` + `AccessDeniedDetail.AuthAction: modelstudio:GetSubscriptionStats` | 签名没问题，是 RAM 子账号缺这个权限点。官方口径（[Token Plan 个人版常见问题](https://help.aliyun.com/zh/model-studio/token-plan-personal-faq)）是给 RAM 用户挂 `AliyunTokenPlanReadOnlyAccess`（只读）或 `AliyunTokenPlanFullAccess`，**再挂 `AliyunBSSReadOnlyAccess`**，然后到控制台「账号管理」里给它分配管理员 / 订阅套餐权限。**但个人版套餐本来就没有席位**，加了权限也只会拿到空数据 —— 个人版请按下面一行配控制台令牌 |
-| 百炼 Token Plan 红字「读不到数据：…只能靠控制台令牌读取…」 | 这是**个人版套餐**（控制台「订阅」页有「套餐额度 / 月额度已用 x%」那种）。三条路任选：①卡片页脚「一键获取令牌」（浏览器能访问面板地址时）；②在自己电脑上跑 `node tools/bailian-console-login.mjs` 拿令牌粘进来（面板在服务器上、浏览器开的是 IP 时用这条）；③给 AccessKey 加 `modelstudio:GenerateCLIAccessToken` 权限，平台自动换取 |
-| 百炼 Token Plan 提示 `NotLogined` / 「控制台令牌已失效或被拒绝」 | 控制台令牌过期或被撤销：再点一次「一键获取令牌」（或按上面三条路的任意一条重取）。配了第 3 条权限点的话，平台会自动换新令牌重试一次，仍失败才会提示 |
-| 百炼 Token Plan 点「一键获取令牌」后一直「等待授权」 | 回调回不到面板：浏览器必须能访问**面板这个地址**（本机 `127.0.0.1` 或 SSH 隧道都行）。面板开在服务器上、浏览器用 `http://<服务器IP>:6789` 访问时，https 授权页发的回调会被浏览器按混合内容拦掉 —— 改用 `ssh -L 6789:127.0.0.1:6789` 隧道访问，或在自己电脑上跑 `node tools/bailian-console-login.mjs` 拿令牌 |
+| 百炼 Token Plan 红字「读不到数据：…只能靠控制台令牌读取…」 | 这是**个人版套餐**（控制台「订阅」页有「套餐额度 / 月额度已用 x%」那种）。三条路任选：①在自己电脑上跑 `npx -y bailian-cli auth login --console` 拿令牌粘进来；②填 AccessKey/Secret 走官方 OpenAPI（团队版）；③Go 版暂不支持一键授权与自动换取 |
+| 百炼 Token Plan 提示 `NotLogined` / 「控制台令牌已失效或被拒绝」 | 控制台令牌过期或被撤销：按上面三条路重取令牌后粘贴（Go 版没有「一键获取」，也没有自动换取） |
+| 旧版点「一键获取令牌」后一直「等待授权」（Go 版该按钮不可用，仅解释旧版现象） | 回调回不到面板：浏览器必须能访问**面板这个地址**（本机 `127.0.0.1` 或 SSH 隧道都行）。面板开在服务器上、浏览器用 `http://<服务器IP>:6789` 访问时，https 授权页发的回调会被浏览器按混合内容拦掉 —— 改用本机 `npx -y bailian-cli auth login --console` 拿令牌 |
 | 百炼 Token Plan 只有 Harness 权益、没有「套餐月额度」 | 该账号没有月额度上限（或额度还没发放，官方说发放比购买晚几分钟）：卡片会给一条说明而不是显示成 0% |
 | 腾讯云 `未配置 AccessKey ID / Secret` | 云平台必须手填 SecretId / SecretKey，不能靠「自动复用方案密钥」（方案里的 Key 是推理 Key） |
 | 硅基流动提示「未配置「控制台会话令牌」/「账号 ID」」 | 两格都要填：Cookie 里的 `__SF_auth.session-token` + 请求头 `x-subject-id`（见上节「怎么拿凭据」） |
@@ -492,14 +487,14 @@ cookie: userId=<数字账号ID>; api-platform_serviceToken=…; api-platform_slh
 | Sub2API 报 `HTTP 404` / `HTTP 401` | 站点地址或 Key 不对：确认「方案」选的是这个中转站，或直接在「接入点覆盖」里填站点根地址（**不要带 `/v1`**） |
 | NewAPI 报 `无权进行此操作，未登录且未提供 access token` | 填的不是控制台生成的**系统访问令牌**（`sk-` 中转 Key 不行），或该站要求带 `New-Api-User` 数字用户 ID |
 | NewAPI 报 `没有 quota / used_quota` | 令牌有效但用户 ID 不对（读到的是空用户对象），核对控制台个人信息里的数字 ID |
-| OpenCode Go 报 `HTTP 401` | Key 不是 Go 套餐的，或本机没有 `~/.local/share/opencode/auth.json` 且没手填 Key（先用 opencode 登录一次即可） |
+| OpenCode Go 报 `HTTP 401` | Key 不是 Go 套餐的，或没有手填 Key（Go 版不读本机登录态，请在卡片里填 Key） |
 | 任何平台 `请求超时` | 上游慢或被墙；把设置页「高级」里的请求超时调大，或填「接入点覆盖」 |
 | 卡片挂着「旧数据」黄标 | 这次查询失败，显示的是上一次成功的数据；点卡片右上角刷新重试 |
 
 ## 加一个新平台
 
 - 上表里的 21 个内置平台**开箱即用**，选中就能查；中转站（Sub2API / NewAPI）可以按上面的办法加任意多个站点。
-- 上表之外、又只有 HTTP 接口的平台：目前面板里**没有**「自己填字段」的通用接口了（该功能已按需求下线）。要接只能改代码 —— 在 `lib/upstream-quota.mjs` 的 provider 定义里加一条（写请求、解析、字段、文档链接），重启后就会出现在设置页里。
+- 上表之外、又只有 HTTP 接口的平台：目前面板里**没有**「自己填字段」的通用接口了（该功能已按需求下线）。要接只能改代码 —— 在 `internal/upstreamquota/defs.go` 的 provider 定义里加一条（渠道实现与签名见同包 `channels*.go`）（写请求、解析、字段、文档链接），重启后就会出现在设置页里。
 
 ## 相关页面
 

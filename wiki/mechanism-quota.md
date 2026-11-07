@@ -91,23 +91,21 @@ weighted      = round((19000 + 2000) × 1.0) = 21000
 
 ### 配置在哪里
 
-设置页左栏「**点数预算**」可以逐人启用、填预算、选周期、批量设置。底层配置在 `config.json`：
+设置页左栏「**点数预算**」可以逐人启用、填预算、选周期、批量设置。底层配置在 `config.yaml`（旧版 `config.json` 也按同一份文档读取，字段名一致）：
 
-```json
-"pointSettings": {
-  "defaultPeriod": "month",
-  "allowSelfSelect": true
-},
-"pointBudgets": {
-  "jx-完整虚拟Key": {
-    "enabled": true,
-    "budgetPoints": 5000,
-    "period": "month",
-    "startsAt": "2026-10-01",
-    "note": "",
-    "billingFactor": 1
-  }
-}
+```yaml
+pointSettings:
+  defaultPeriod: month
+  allowSelfSelect: true
+
+pointBudgets:
+  "jx-完整虚拟Key":
+    enabled: true
+    budgetPoints: 5000
+    period: month
+    startsAt: "2026-10-01"
+    note: ""
+    billingFactor: 1
 ```
 
 | 字段 | 默认 | 规则 |

@@ -16,15 +16,12 @@
 | 流式空闲超时 | `proxy.streamIdleTimeout` | 120,000ms | ⚠️ **无 UI** | 流内多久没数据判死，0 = 关闭 |
 | 粘性会话 TTL | `proxy.stickySessionTtlSeconds` | 300s | ⚠️ **无 UI** | 0 = 关闭 |
 | 限流回退秒数 | `proxy.rateLimitFallbackSeconds` | 120 | ⚠️ **无 UI** | 上游 429 无恢复信息时的兜底窗口 |
-| 429 重试节奏 | `proxy.retry429Mode` | `backoff` | ⚠️ **无 UI** | `backoff`=指数退避（旧行为）；`retry-after`=尊重上游 Retry-After 头（见下方重试算法） |
-| 上游请求压缩 | `proxy.upstreamRequestGzip` | `auto` | ⚠️ **无 UI** | 发往上游的请求体是否 gzip（见[上游请求体压缩](#上游请求体压缩)） |
-| 上游压缩级别 | `proxy.upstreamGzipLevel` | 1 | ⚠️ **无 UI** | zlib 级别 1–9，1 与 9 比率只差 3–8% 而快 5–10 倍 |
-| 上游压缩阈值 | `proxy.upstreamGzipMinBytes` | 4096 | ⚠️ **无 UI** | 请求体小于此字节数不值得压缩 |
-| 上传预算次数 | `proxy.uploadBudgetAttempts` | 8 | ⚠️ **无 UI** | 单请求上游上传次数上限（见[单请求上传预算](#单请求上传预算)，0 = 关闭） |
-| 上传预算倍数 | `proxy.uploadBudgetBytesMult` | 4 | ⚠️ **无 UI** | 字节上限 = max(首传字节 × 此倍数, 8MB) |
-| 面板 API 压缩 | `proxy.apiGzip` | `true` | ⚠️ **无 UI** | `/api/*` JSON 响应是否 gzip，false 一键关闭 |
+| 上游请求压缩 | 内置（无配置项） | 自动 | — | 请求体 ≥4KB 且压缩后更小才发 gzip（`BestSpeed`）；命中编码拒绝指纹自动明文重发并停用该方案 6 小时（见[上游请求体压缩](#上游请求体压缩)） |
+| 上传预算次数（预留） | `proxy.uploadBudgetAttempts` | 8 | — | Go 版保留配置项，计数尚未接入（见[单请求上传预算](#单请求上传预算)） |
+| 上传预算倍数（预留） | `proxy.uploadBudgetBytesMult` | 4 | — | 同上 |
+| 面板 API 压缩 | 无 | — | — | Go 版没有 `/api/*` gzip 中间件；需要压缩请在前置反代开启 gzip |
 
-> ⚠️ 「无 UI」字段设置页没有输入框，**必须手改 config.json**；其中重试/压缩/预算相关字段**每请求热读**（改完保存即对新请求生效，无需重启），`streamIdleTimeout` 等启动快照类仍需重启。
+> ⚠️ 「无 UI」字段设置页没有输入框，**必须手改 `config.yaml`**；经设置页保存配置会热切换到新配置，直接改文件需重启进程。`retry429Mode` 在 Go 版没有配置入口（Deps 字段预留，恒按指数退避）。
 
 进程级：服务自身超时 = max(流式, JSON) + 60 秒；请求体上限 50MB。
 
@@ -35,7 +32,7 @@ attempt = 0 .. maxRetries:
   延迟 = retryDelay × 2^attempt（封顶 10s）± 25% 随机抖动
 ```
 
-`retry429Mode = "retry-after"`（可选）时的变化——**只影响频率类 429 的等待节奏**，套餐判定/failover 语义一行不动：
+旧版还支持 `retry429Mode = "retry-after"`（**Go 版尚未接配置入口，恒按指数退避**；以下是待补齐的目标语义，只影响频率类 429 的等待节奏，套餐判定/failover 语义一行不动）：
 
 ```text
 频率类 429 且上游带 Retry-After 头:
@@ -68,81 +65,50 @@ attempt = 0 .. maxRetries:
 |---|---|---|---|
 | 每用户并发 | 5（1–50） | **每用户全局计数，不分方案**；请求结束（含客户端提前断开）即释放 | 429 `concurrency_exceeded`，Retry-After: 1 |
 | 每用户频率 | 60 次/分钟（1–600） | 60 秒**滚动窗口**（保留最近 60s 的时间戳） | 429 `rate_limit_exceeded`，Retry-After: 60 |
-| IP 限流 | 120 次/分钟（**硬编码**，不可配） | 同上滚动窗口 | 429，Retry-After: 60 |
+| IP 限流 | 120 次/分钟（`proxy.ipRateLimitPerMinute`，可配；代码默认 120） | 同上滚动窗口 | 429，Retry-After: 60 |
 | 登录尝试 | 5 次失败锁 15 分钟 | 针对后台登录接口 | 锁定期拒绝 |
 
-## 面板响应压缩（HTML 与 API）
+## 面板响应压缩
 
-面板自己发给浏览器的内容分两类，**都压缩**，但开关不同：
+Go 版的面板是 **SPA + JSON API**，服务端不再渲染整页 HTML，也**没有内置 gzip 中间件**：`/api/*` JSON 与静态资源都按原字节返回。
 
-| 内容 | 压缩 | 开关 | 记忆化 |
-|---|---|---|---|
-| `/api/*` JSON | ≥1024 字节时 gzip | `proxy.apiGzip`（默认 `true`，false 一键关） | 无（每次请求现压） |
-| 面板 HTML 页面（登录/设置/总览/我的用量等 7 个） | ≥1024 字节时 gzip，按 `Accept-Encoding` 协商 | **始终开启，没有开关** | 按 ETag 缓存 gzip 结果，最多留 8 份 |
+需要压缩请在**前置反向代理**开启（nginx）：
 
-为什么 HTML 也必须压：设置页等页面是**服务端一次性渲染的整页 HTML**，体积随「成员数 × 方案数」线性膨胀 —— 实测每个成员约 +4.8KB 原始 HTML（含两张用户表格与内联的页面状态 JSON），1000 个成员时单页 **4.85MB**、5 万个 DOM 节点。压缩比随冗余度上升：6 个成员约 15×，1000 个成员约 **30×**（4.85MB → 170KB）。
-
-数字代入（1000 成员，20Mbps + 40ms 延迟的模拟链路）：
-
-```
-不压缩：文档下载 ≈ 1.97s，load ≈ 2.13s
-gzip  ：文档下载 ≈ 0.07s，load ≈ 0.30s   (≈7×)
+```nginx
+gzip on;
+gzip_types application/json application/javascript text/css text/plain;
+gzip_min_length 1024;
 ```
 
-实现要点：与 API 一样按 `Accept-Encoding` 判断（客户端不发 gzip 就回明文），响应头带 `Vary: Accept-Encoding`（同一 URL 会按编码回不同字节，中间层缓存必须知道），ETag 仍取**未压缩**正文的 sha1 前 16 位 —— 所以 `If-None-Match` 命中时走 304、既不重算也不发体。
-
-> ⚠️ 面板已自行 gzip，前面若挂了 nginx **不必再开 `gzip on`**：已带 `Content-Encoding` 的响应不会被二次压缩，开了也只是徒增配置（见[部署](deploy.md)）。
-> ⚠️ 压缩**不减少 DOM 节点数**：即使下载只花 0.07s，浏览器解析/布局这 5 万个节点仍需约 0.3s。要做的是控制「成员数 × 方案数」，而不是只靠压缩。
+> ⚠️ SSE 流式响应不能压缩；`index.html` 保持不缓存 + ETag，hash 静态资源由反代按 `Cache-Control` 缓存。
+> ⚠️ 压缩不减少前端渲染与 DOM 开销：成员数 × 方案数仍受浏览器性能限制。
 
 ## 上游请求体压缩
 
 **为什么**：Claude Code / Codex 是「整段对话重放」协议——每一轮都把完整上下文（几百 KB～几 MB）重新发上游，这是本网关**出网带宽的大头**（约占 2/3 以上）。JSON 文本 gzip 压缩比 4~6x，开启后同一流量只出网 1/4~1/6。
 
-**怎么压缩**：在发往上游的最后一刻（非流式 `sendUpstream` / 流式 `streamUpstreamOnce` 两个发送咽喉）压缩请求体并附 `content-encoding: gzip` 头。压缩发生在**自愈重发、图片桥接改写、工具 pattern 剔除之后**，改写过的 body 每次重新评估；同一 body 的重试走单槽缓存免重压。`zlib` 异步线程池 + 默认 level 1，1~5MB 请求体压缩耗时约 10~60ms，不阻塞事件循环。
+**怎么压缩**：Go 版是**内置的机会压缩**——在发往上游的最后一刻评估请求体，只有「请求体 ≥ 4KB 且 gzip 后确实更小」才压缩并附 `content-encoding: gzip`（`BestSpeed` 级别）。压缩发生在**自愈重发、图片桥接改写、工具 pattern 剔除之后**，改写过的 body 每次重新评估。
 
-**开关**（手改 config.json，每请求热读）：
+**开关**：Go 版**没有** `proxy.upstreamRequestGzip` / `proxy.upstreamGzipLevel` / `proxy.upstreamGzipMinBytes` / `profiles.<名称>.requestGzip` 这些配置项——压缩始终按上述机会策略自动进行，无法手动关闭或调整级别。
 
-| 层级 | 字段 | 取值 |
-|---|---|---|
-| 全局 | `proxy.upstreamRequestGzip` | `auto`（默认，探测门控）/ `on`（无条件压缩）/ `off`（一键全体明文） |
-| 单方案 | `profiles.<名称>.requestGzip` | 同上；**缺省跟全局**，显式设置优先于全局 |
-
-**auto 探测门控**——上游对 gzip 请求体的支持没有契约（Anthropic 官方 API 支持；国内 OpenAI 兼容端点多数支持但个别会拒），所以不赌文档、先探后压：
+**自动降级**（真实流量撞上不支持的端点时）：
 
 ```text
-启动 45s 后(以及之后每 5 分钟)对 auto 方案发一个 max_tokens=1 的压缩 ping:
-  200 且响应体不是错误 JSON → gzState=ok     ,真实请求开始压缩;6 小时后复考
-  200 但响应体是错误 JSON   → gzState=unknown,不启用(有些网关用 200 包错误)
-  400/415/422 + 编码指纹*   → gzState=no     ,保持明文;6 小时后重探
-  其余(429/5xx/网络错)      → gzState=unknown,10 分钟后重试探测
-* 编码指纹 = 错误文命中 content-encoding/gzip/gunzip/decompress/invalid json/
-  无法解析/编码/解压 等关键词(前 500 字符)
+上游返回 400 / 415 / 422 且正文命中编码拒绝指纹:
+  → 同一请求自动重发一次明文（客户端无感）
+  → 该方案停用压缩 6 小时（状态存 Redis/内存共享状态，多实例一致）
+  → 6 小时后自动重新尝试压缩
 ```
 
-**探针路径与真实请求同源**：用 `base + 该方案自己的 responsesPath`（Anthropic 协议为 `/v1/messages`）——
-写死 `/v1/responses` 会让 `responsesPath` 自定义的方案（如 `base=/api/coding/v3` + `responsesPath=/responses`）
-探测永远打到不存在的地址、结论恒为 unknown、**永远压不了**。
+旧版的「启动 45s 探测 ping / 三层降级 / gzState 内存状态」在 Go 版**没有迁移**：不再发探针请求，改为首次真实冲突时自适应。
 
-**三种结论都打日志**（`[上游压缩] 方案「X」: 探测通过 / 探测到上游拒绝 / 探测未出结论 | <状态码与响应片段>`）——
-`unknown` 以前是静默的，方案为什么压不上完全看不出来；排查压缩问题时先看这几行。
-
-探测状态纯内存（`gzState`），重启后重探，成本是每次一条几百字节的请求。
-
-**三层降级**（真实流量与探测结论不一致时的保险）：
-
-1. **请求级**：真实请求命中编码指纹 → 同一请求**透明重发一次明文**（用户无感，客户端照常拿到 200；不占自愈名额）
-2. **方案级**：指纹累计 ≥2 次 → 该方案粘性禁用压缩，6 小时后自动重探（防单次假阳性永久关死）
-3. **全局**：`upstreamRequestGzip: "off"` 一键全体明文
-
-**误判说明**：真正的 malformed-JSON 400（客户端自己的错）撞上压缩开启也会命中指纹——明文重发一次仍 400 照常回给客户端，无害；要连续误判两次才会粘性关闭。
-
-**注意**：`upB`（出网观测的上行字节）在开启压缩后计的是**压缩后字节**；工具 pattern 探针体积小、不压缩。
+**误判说明**：客户端自身 malformed-JSON 的 400 也可能命中指纹——明文重发一次仍 400 照常回给客户端，无害；同一方案连续命中才会停用压缩 6 小时。
 
 ## 单请求上传预算
 
 **为什么**：重试（同上游最多 4 次）× failover（默认组 3 候选）× 自愈（1~3 种）的最坏链，可把同一个 MB 级请求体上传 **6~12 遍**——上游故障时段的出网放大主要来自这里。预算给「一个逻辑请求的全部上传」设上限，超限直接 503 交给客户端 CLI 自带的指数退避。
 
-**算式**（两个上限任一超限即触发）：
+**算式**（两个上限任一超限即触发，目标语义）：
 
 ```text
 次数上限: egress.att ≥ uploadBudgetAttempts        (默认 8, 0=关闭)
@@ -150,9 +116,7 @@ gzip  ：文档下载 ≈ 0.07s，load ≈ 0.30s   (≈7×)
                                             (默认倍数 4)
 ```
 
-数字代入示例：首传 2MB 的请求 → 字节上限 = max(8MB, 8MB) = 8MB ≈ 4 次全量重传的量；次数上限 8 允许 3 候选 × 2 次尝试的合法链，只砍 6~12 次的病态尾部。开启上游压缩后按**压缩后字节**计数，同样的预算允许更多次合法 failover。
-
-**触发后的响应**：Anthropic 协议 → `503` + `{"type":"error","error":{"type":"overloaded_error",…}}` + `Retry-After: 30`；Responses 协议 → `sendOpenAiError(503, "upload_budget_exceeded", …)`。请求日志（JSONL）该行 `budget: true`。配置每请求热读（`uploadBudgetAttempts` 改 0 即时关闭，无需重启）。
+> ⚠️ **Go 版当前尚未接入上传预算计数**：`proxy.uploadBudgetAttempts` / `uploadBudgetBytesMult` / `uploadBudgetMinBytes` 配置项保留（默认 8 / 4 / 8MB），但网关不会累计上传次数与字节，因此**不会主动返回 503 `upload_budget_exceeded`**。上游/前置代理返回的 413 属于另一类限制。
 
 ## 熔断器状态机
 
@@ -289,13 +253,13 @@ remote compact（会话压缩）是 Codex 的私有服务端压缩协议：客�
 - **帧格式（经 codex CLI 0.145 真机抓帧验证）**：客户端帧为顶层 `{"type":"response.create","model":…,"input":…,"tools":…}`——**平铺**的 Responses 请求体加一个 `type` 标记（非嵌套 `response:{}`）；网关剥掉 `type` 后按普通请求转发。服务端回帧 = 每个 SSE `data:` 事件的 JSON 原文
 - **连接复用**：codex 在同一 WS 连接上用 `previous_response_id` 续会话多轮；打开连接时会先发一个 `input:[]` 的 warmup 空请求。⚠️ 部分第三方端点（如 DeepSeek）无状态且**拒绝空 input** —— 网关会自动注入占位（见下方「上游兼容自愈」），`previous_response_id` 则被这类端点静默忽略（上下文靠客户端全量回放历史，属该端点特性）
 - **通道选择**：provider 声明 `supports_websockets = false` 时 codex 全程走 HTTP（含 compact）；声明 `true`（或内置通道未声明）时对话与 compact 都走 WS。本网关生成的 ccteam provider 模板保持 `false`（主对话走 HTTP 更成熟），WS 通道服务内置通道的 compact
-- **compact 条目合成与回放翻译**（`lib/compact-bridge.mjs`）：客户端要求压缩响应里**恰好一个** `type:"compaction"` 输出条目（`encrypted_content` 必填、是不透明载荷），而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 `message` —— 客户端随即报 `remote compaction v2 expected exactly one compaction output item` 并中止压缩。网关做双向翻译：
+- **compact 条目合成与回放翻译（Go 版尚未迁移，见文末 ⚠️）**：旧版 Node 实现已不再随仓库分发，客户端要求压缩响应里**恰好一个** `type:"compaction"` 输出条目（`encrypted_content` 必填、是不透明载荷），而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 `message` —— 客户端随即报 `remote compaction v2 expected exactly one compaction output item` 并中止压缩。旧版网关做双向翻译（Go 版待补齐，当前原样透传）：
   - **识别**：请求 `input` 末尾带 `{"type":"compaction_trigger"}` 即压缩请求（codex-rs 快照实证的固定标志）
   - **响应侧**：把响应里第一个带文本的 `message` 条目合成为 `{"type":"compaction","id":"cmp_<hash>","encrypted_content":"ccteam1:<base64 摘要全文>"}`；`output_item.done` 事件与 `response.completed.output[]` 用**同一条目**（同 id/载荷）。上游本身返回真 compaction 条目时一律原样透传，不再合成第二个
   - **请求侧**：客户端把压缩条目存进历史、后续轮次原样回放时，网关把该条目翻译回带摘要原文的 `message` 再发上游（`ccteam1:` 前缀可解出原文；外部载荷——例如真 OpenAI 的——翻译为占位文本「更早的上下文已压缩」）
   - ⚠️ 合成载荷只有本网关能解：会话中途从第三方方案切到真 OpenAI 方案时，旧压缩项的摘要会退化为占位文本（跨厂商压缩语义本就不可移植）
   - 该变换只在 WS 通道的响应侧生效（当前 codex 的 remote compact 只走 WS）；请求侧回放翻译在 HTTP 与 WS 两条通道都生效
-- 传输层是手写的最小 RFC6455 实现（`lib/ws-server.mjs`，纯 text 帧、无压缩），零新依赖；握手已被真实 codex 客户端验证（sec-websocket-accept 计算正确）
+- 传输层是手写的最小 RFC6455 实现（`internal/gateway/ws.go`，纯 text 帧、无压缩），零新依赖；握手已被真实 codex 客户端验证（sec-websocket-accept 计算正确）
 
 ## 上游兼容自愈（400 转可服务）
 
@@ -303,9 +267,11 @@ remote compact（会话压缩）是 Codex 的私有服务端压缩协议：客�
 
 | 自愈 | 触发 | 修法 | sticky |
 |---|---|---|---|
-| tool pattern | 400 文案指向上游不接受某类正则 | 剔除 tools 里的 lookaround pattern 重发（`lib/tool-pattern-compat.mjs`） | `toolPatternsActive` |
-| thinking 回传 | 400 含 `content[].thinking … must be passed back` | 去掉请求顶层 `thinking` 字段并清理历史 thinking 块重发（`lib/thinking-passback.mjs`） | 无 |
-| 空 input | 400 含 `Input items array must not be empty` | 给空 `input` 注入占位 message 重发（`lib/empty-input-compat.mjs`） | `requiresInputItems` |
+| tool pattern | 400 文案指向上游不接受某类正则 | 剔除 tools 里的 lookaround pattern 重发（`internal/gateway/heal.go` 的 `healToolPatterns`） | `toolPatternsActive` |
+| thinking 回传 | 400 含 `content[].thinking … must be passed back` | 去掉请求顶层 `thinking` 字段并清理历史 thinking 块重发（`internal/gateway/heal.go` 的 `healThinkingPassback`） | 无 |
+| 空 input | 400 含 `Input items array must not be empty` | 给空 `input` 注入占位 message 重发（`internal/gateway/heal.go` 的 `healEmptyInput`） | `requiresInputItems` |
+
+> ⚠️ **Go 版差异**：①Codex remote compact v2 的 `compaction` 翻译尚未实现（`internal/gateway/ws.go` 有 TODO，条目原样透传），客户端可能报 `remote compaction v2 expected exactly one compaction output item`；②自愈链本身已迁移（`internal/gateway/heal.go`：tool-pattern → thinking 回传 → 空 input，顺序尝试，一次尝试只消耗 1 次重试额度）。
 
 - **sticky 的含义**：被该上游实际拒绝过一次后，网关记住「这个上游有此要求」，此后同类请求**直接**按修好的形态发出，不再吃一次 400 往返；配置重载即清零重学（若上游升级后不再严格，行为自动回退）
 - 自愈发生时会打 `[自愈] …` 日志；**未命中**的 400 一律原样透传给客户端，并进「错误记录」（带方案与模型，便于定位是哪个上游的问题）

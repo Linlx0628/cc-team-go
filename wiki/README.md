@@ -32,7 +32,7 @@ CC Team 是一套**团队 AI 编码网关**：一个服务同时代理 Claude Co
 - [代理与调度机制](mechanism-proxy.md) — 超时重试、熔断状态机、限流、failover、粘性会话、调度求值
 - [指标口径参考](metrics-reference.md) — 每个数字怎么算出来的：图表口径、指标公式、告警阈值、保留期
 - [后台自动化](automation.md) — 告警扫描、数据修剪、熔断回切等自动行为
-- [部署与运维](deploy.md) — 脚本 / Docker 部署、config.json、数据文件
+- [部署与运维](deploy.md) — Docker Compose（lite/standard）/ 单二进制+systemd / 安装包、config.yaml 与环境变量、数据库与多实例
 - [常见问题 FAQ](faq.md) — 429 的几种含义、倍率口径、隐私边界等
 
 ## 入口地址速查
@@ -44,4 +44,8 @@ CC Team 是一套**团队 AI 编码网关**：一个服务同时代理 Claude Co
 | 设置页（需登录） | `/settings` |
 | 我的用量（成员） | `/my-usage` 输入虚拟 Key，或直接 `/usage/<虚拟Key>` |
 | Codex 接入配置页（成员） | `/setup/<虚拟Key>` |
-| 健康检查 | `/health` |
+| 健康检查（存活，所有角色） | `/health` |
+| 就绪检查（all-in-one） | `/readyz` |
+| Prometheus 指标（all-in-one） | `/metrics` |
+
+> 本手册由进程从 `CC_WIKI_DIR`（默认 `wiki/`）目录以 docsify 静态站点提供、**免登录**；当前**未嵌入二进制**，发布包/镜像需随包附带 `wiki/` 目录（或在同目录放置 `wiki/`）。前后端分离部署时，`/wiki/` 由 admin 进程托管。
