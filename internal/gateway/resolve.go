@@ -36,7 +36,6 @@ type proxyRequest struct {
 	RequestContext
 	meta         bodyInfo
 	upstreamPath string
-	healUsed     bool
 	realKey      string
 }
 
@@ -291,13 +290,17 @@ func (g *Gateway) resolveProfile(w http.ResponseWriter, cfg *config.Config, ib i
 // buildCandidates returns the ordered candidate list for the request.
 func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbound, pointsMode bool) []Candidate {
 	if !ib.IsDefaultEntry && ib.Suffix != "" {
+		rc.Group = ""
+		rc.GroupSource = "suffix"
 		if rc.Profile == nil {
 			return nil
 		}
 		return []Candidate{{Profile: rc.Profile, Suffix: rc.Profile.Suffix}}
 	}
 	protocol := rc.Protocol
-	group, _ := schedule.Resolve(cfg, protocol, g.now())
+	group, source := schedule.Resolve(cfg, protocol, g.now())
+	rc.Group = group
+	rc.GroupSource = source
 	members := schedule.GroupMembers(cfg, protocol, group)
 	if len(members) == 0 {
 		members = schedule.BaseMembers(cfg, protocol)

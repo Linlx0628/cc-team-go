@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"cc-team-go/internal/config"
@@ -61,10 +63,12 @@ func (g *Gateway) stickyProfile(protocol config.Protocol, userKey, signal string
 	if ttl <= 0 || signal == "" {
 		return ""
 	}
-	v, ok := g.deps.State.Get(context.Background(), stKey("sticky", string(protocol), userKey, signal))
+	key := stKey("sticky", string(protocol), userKey, signal)
+	v, ok := g.deps.State.Get(context.Background(), key)
 	if !ok {
 		return ""
 	}
+	g.sticky.touch(key)
 	return v
 }
 
@@ -74,14 +78,21 @@ func (g *Gateway) setStickyProfile(protocol config.Protocol, userKey, signal, pr
 	if ttl <= 0 || signal == "" || profile == "" {
 		return
 	}
-	g.deps.State.Set(context.Background(), stKey("sticky", string(protocol), userKey, signal), profile, time.Duration(ttl)*time.Second)
+	key := stKey("sticky", string(protocol), userKey, signal)
+	g.deps.State.Set(context.Background(), key, profile, time.Duration(ttl)*time.Second)
+	g.sticky.touch(key)
+	g.sticky.evictOverflow(stickyBindingsCap, func(evicted string) {
+		g.deps.State.Del(context.Background(), evicted)
+	})
 }
 
 func (g *Gateway) deleteStickyProfile(protocol config.Protocol, userKey, signal string) {
 	if signal == "" {
 		return
 	}
-	g.deps.State.Del(context.Background(), stKey("sticky", string(protocol), userKey, signal))
+	key := stKey("sticky", string(protocol), userKey, signal)
+	g.deps.State.Del(context.Background(), key)
+	g.sticky.remove(key)
 }
 
 type rateWindow struct {
@@ -269,4 +280,67 @@ func (g *Gateway) breakerFailure(profile string, now time.Time) {
 		}
 	}
 	g.saveBreaker(profile, rec)
+}
+
+// stickyBindingsCap mirrors the legacy 1000-entry binding cap. state.Store has
+// no LRU primitive, so the gateway keeps a per-instance access order and
+// deletes the oldest entry from the store when the cap is exceeded. With a
+// Redis store each instance keeps its own order, which is acceptable for a
+// cache-like sticky binding (a cross-instance LRU would need a store-side list).
+const stickyBindingsCap = 1000
+
+type stickyLRU struct {
+	mu    sync.Mutex
+	order *list.List
+	index map[string]*list.Element
+}
+
+func newStickyLRU() *stickyLRU {
+	return &stickyLRU{order: list.New(), index: make(map[string]*list.Element)}
+}
+
+// touch marks an existing key as most recently used, or inserts it.
+func (l *stickyLRU) touch(key string) {
+	if key == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if el, ok := l.index[key]; ok {
+		l.order.MoveToFront(el)
+		return
+	}
+	l.index[key] = l.order.PushFront(key)
+}
+
+func (l *stickyLRU) remove(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if el, ok := l.index[key]; ok {
+		l.order.Remove(el)
+		delete(l.index, key)
+	}
+}
+
+// evictOverflow drops the least recently used keys beyond cap and calls delete
+// for each evicted store key outside the lock.
+func (l *stickyLRU) evictOverflow(cap int, forget func(string)) {
+	l.mu.Lock()
+	evicted := make([]string, 0, 1)
+	for l.order.Len() > cap {
+		el := l.order.Back()
+		if el == nil {
+			break
+		}
+		key, _ := el.Value.(string)
+		l.order.Remove(el)
+		delete(l.index, key)
+		if key != "" {
+			evicted = append(evicted, key)
+		}
+	}
+	l.mu.Unlock()
+	for _, key := range evicted {
+		forget(key)
+	}
 }

@@ -171,15 +171,16 @@ func secondsUntil(t, now time.Time) int {
 
 // candidateFailure is the final reason a candidate could not serve a request.
 type candidateFailure struct {
-	kind       string
-	status     int
-	code       string
-	message    string
-	retryAfter int
-	resumeAt   time.Time
-	quota      *QuotaDetail
-	points     *PointsDetail
-	failover   bool
+	kind        string
+	status      int
+	code        string
+	message     string
+	retryAfter  int
+	resumeAt    time.Time
+	pointsReset time.Time
+	quota       *QuotaDetail
+	points      *PointsDetail
+	failover    bool
 }
 
 func (g *Gateway) usageURL(cfg *config.Config) string {
@@ -228,7 +229,9 @@ func (g *Gateway) writeResponsesFailure(w http.ResponseWriter, cfg *config.Confi
 			msg = "该方案的点数预算已用尽。"
 		}
 		ra := intOr(f.retryAfter, 60)
-		sendOpenAIError(w, http.StatusTooManyRequests, "profile_points_exceeded", msg, retryHeader(ra))
+		headers := retryHeader(ra)
+		headers["X-CC-Points-Reset"] = pointsResetValue(f, now)
+		sendOpenAIError(w, http.StatusTooManyRequests, "profile_points_exceeded", msg, headers)
 	case "rate-limit":
 		if msg == "" {
 			msg = g.rateLimitMessage(f.resumeAt)
@@ -290,6 +293,7 @@ func (g *Gateway) writeAnthropicFailure(w http.ResponseWriter, cfg *config.Confi
 			msg = "该方案的点数预算已用尽。"
 		}
 		ra := intOr(f.retryAfter, 60)
+		w.Header().Set("X-CC-Points-Reset", pointsResetValue(f, now))
 		writeAnthropicProfilePointsError(w, msg, f.points, g.usageURL(cfg), ra)
 	case "rate-limit":
 		if msg == "" {
@@ -320,4 +324,14 @@ func (g *Gateway) writeAnthropicFailure(w http.ResponseWriter, cfg *config.Confi
 		}
 		writeAnthropicError(w, status, msg)
 	}
+}
+
+// pointsResetValue renders the points-window reset boundary as the Beijing
+// business date, matching the legacy X-CC-Points-Reset header.
+func pointsResetValue(f *candidateFailure, now time.Time) string {
+	reset := f.pointsReset
+	if reset.IsZero() {
+		reset = now.Add(time.Duration(intOr(f.retryAfter, 60)) * time.Second)
+	}
+	return reset.In(biztime.Location).Format(biztime.DateLayout)
 }

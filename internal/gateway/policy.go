@@ -16,9 +16,12 @@ type Reject struct {
 	Message    string
 	RetryAfter int
 	ResumeAt   time.Time
-	Quota      *QuotaDetail
-	Points     *PointsDetail
-	Failover   bool
+	// PointsReset is the points-window reset boundary, surfaced as the
+	// X-CC-Points-Reset header on points-limit 429 responses.
+	PointsReset time.Time
+	Quota       *QuotaDetail
+	Points      *PointsDetail
+	Failover    bool
 }
 
 // Policy is the store-layer preflight hook: quota pools, daily token limits and
@@ -68,15 +71,16 @@ func rejectFailure(r *Reject) *candidateFailure {
 		return nil
 	}
 	return &candidateFailure{
-		kind:       rejectKind(r),
-		status:     rejectStatus(r),
-		code:       r.Code,
-		message:    r.Message,
-		retryAfter: r.RetryAfter,
-		resumeAt:   r.ResumeAt,
-		quota:      r.Quota,
-		points:     r.Points,
-		failover:   r.Failover,
+		kind:        rejectKind(r),
+		status:      rejectStatus(r),
+		code:        r.Code,
+		message:     r.Message,
+		retryAfter:  r.RetryAfter,
+		resumeAt:    r.ResumeAt,
+		pointsReset: r.PointsReset,
+		quota:       r.Quota,
+		points:      r.Points,
+		failover:    r.Failover,
 	}
 }
 

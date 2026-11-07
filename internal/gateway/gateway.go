@@ -20,6 +20,7 @@ type Gateway struct {
 	cfgProvider func() *config.Config
 	deps        Deps
 	client      *http.Client
+	sticky      *stickyLRU
 }
 
 // New builds a Gateway. cfgProvider is called per request (it may return a new
@@ -29,7 +30,7 @@ func New(cfgProvider func() *config.Config, deps Deps) (*Gateway, error) {
 	if cfgProvider == nil {
 		return nil, errors.New("gateway: cfgProvider is required")
 	}
-	g := &Gateway{cfgProvider: cfgProvider, deps: deps}
+	g := &Gateway{cfgProvider: cfgProvider, deps: deps, sticky: newStickyLRU()}
 	if g.deps.Clock == nil {
 		g.deps.Clock = time.Now
 	}
@@ -49,6 +50,9 @@ func New(cfgProvider func() *config.Config, deps Deps) (*Gateway, error) {
 	}
 	if g.deps.Recorder == nil {
 		g.deps.Recorder = NopRecorder{}
+	}
+	if g.deps.Healer == nil {
+		g.deps.Healer = defaultHealer{}
 	}
 	if g.deps.RateSelector == nil {
 		g.deps.RateSelector = defaultRateSelector{g: g}
@@ -103,6 +107,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		g.handleModels(w, r, ib)
 	case inboundResponses:
+		// The Codex remote-compact channel upgrades GET /v1/responses (with
+		// optional profile suffix) to a WebSocket.
+		if r.Method == http.MethodGet && isWebSocketUpgrade(r) {
+			g.handleWSCompact(w, r, ib)
+			return
+		}
 		if r.Method != http.MethodPost {
 			sendOpenAIError(w, http.StatusNotFound, "unsupported_endpoint", "Unsupported HTTP method for this endpoint.", nil)
 			return

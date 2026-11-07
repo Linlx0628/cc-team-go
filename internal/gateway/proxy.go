@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"cc-team-go/internal/config"
@@ -210,6 +211,10 @@ candidatesDone:
 			lastFailure = &candidateFailure{kind: "proxy", status: http.StatusBadGateway}
 		}
 		if !clientAborted(r) {
+			g.logger().Warn("gateway_request_failed",
+				"protocol", string(rc.Protocol), "path", rc.Path, "model", rc.Model,
+				"user", rc.UserKey, "group", rc.Group, "group_source", rc.GroupSource,
+				"kind", lastFailure.kind, "ms", time.Since(start).Milliseconds())
 			g.writeFailure(w, cfg, rc, lastFailure)
 		}
 		return
@@ -221,6 +226,13 @@ candidatesDone:
 			g.deleteStickyProfile(rc.Protocol, rc.UserKey, rc.Session)
 		}
 	}
+	// Audit trail for schedule resolution: the effective group and why it was
+	// selected are part of the request log line.
+	g.logger().Info("gateway_request",
+		"protocol", string(rc.Protocol), "path", rc.Path, "model", rc.Model,
+		"user", rc.UserKey, "profile", servedBy,
+		"group", rc.Group, "group_source", rc.GroupSource,
+		"stream", rc.IsStream, "ms", time.Since(start).Milliseconds())
 }
 
 // executeCandidate runs one candidate attempt. served=true means the response
@@ -260,26 +272,49 @@ func (g *Gateway) executeCandidate(w http.ResponseWriter, r *http.Request, cfg *
 		}
 		realKey = borrowed
 	}
+	if g.deps.VisionBridge != nil && multimodalDisabled(cand.Profile, resolved) {
+		bridged, err := g.deps.VisionBridge.Bridge(r.Context(), &cand, resolved, body)
+		if err != nil {
+			return &candidateFailure{kind: "proxy", status: http.StatusBadRequest, message: "图片识别失败：" + err.Error()}, false
+		}
+		if bridged != nil {
+			body = bridged
+		}
+	}
 	rc.realKey = realKey
 	upstreamURL, err := upstreamURLFor(cand.Profile, rc)
 	if err != nil {
 		return &candidateFailure{kind: "proxy", status: http.StatusBadGateway, message: err.Error()}, false
 	}
+	// Opportunistic upstream request gzip: only when the profile has not
+	// rejected it before; a rejection is retried in the clear and disables gzip
+	// for the profile for 6h.
+	plainBody := body
+	gzUsed := false
+	if !g.gzipDisabled(cand.Name()) {
+		if compressed, ok := gzipRequestBody(plainBody); ok {
+			body, gzUsed = compressed, true
+		}
+	}
 	headers := upstreamHeaders(r.Header, realKey, len(body))
+	if gzUsed {
+		headers.Set("Content-Encoding", "gzip")
+	}
 	timeout := time.Duration(intOr(cfg.Proxy.Timeout, 180000)) * time.Millisecond
 	if rc.IsStream {
 		timeout = time.Duration(intOr(cfg.Proxy.StreamTimeout, 600000)) * time.Millisecond
 	}
 	if rc.IsStream {
-		return g.handleStream(w, r, cfg, rc, cand, body, headers, upstreamURL, timeout)
+		return g.handleStream(w, r, cfg, rc, cand, body, plainBody, gzUsed, headers, upstreamURL, timeout)
 	}
-	return g.handleJSON(w, r, cfg, rc, cand, body, headers, upstreamURL, timeout)
+	return g.handleJSON(w, r, cfg, rc, cand, body, plainBody, gzUsed, headers, upstreamURL, timeout)
 }
 
 // handleJSON proxies a non-streaming request with same-upstream retries.
-func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config.Config, rc *proxyRequest, cand Candidate, body []byte, headers http.Header, upstreamURL string, timeout time.Duration) (*candidateFailure, bool) {
+func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config.Config, rc *proxyRequest, cand Candidate, body, plainBody []byte, gzUsed bool, headers http.Header, upstreamURL string, timeout time.Duration) (*candidateFailure, bool) {
 	maxRetries := intOr(cfg.Proxy.MaxRetries, 3)
-	for attempt := 0; attempt <= maxRetries+1; attempt++ {
+	healUsed := false
+	for attempt := 0; attempt <= maxRetries+2; attempt++ {
 		resp, err := g.doUpstream(r.Context(), cand.Profile, body, headers, upstreamURL, timeout)
 		if err != nil {
 			if clientAborted(r) {
@@ -316,10 +351,27 @@ func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config
 				g.markProfileRateLimited(cand.Name(), rl.ResumeAt, rl.Source)
 				return &candidateFailure{kind: "rate-limit", status: http.StatusTooManyRequests, resumeAt: rl.ResumeAt}, false
 			}
-			if !rc.healUsed && g.deps.Healer != nil {
-				if healed := g.deps.Healer.Heal(&rc.RequestContext, &cand, resp.StatusCode, respBody); healed != nil && !bytes.Equal(healed, body) {
+			if g.deps.Retry429Mode == "retry-after" && resp.StatusCode == http.StatusTooManyRequests {
+				if ra := retryAfterSeconds(resp.Header); ra > 20 {
+					g.writeJSONResponse(w, resp.StatusCode, resp.Header, respBody, attempt)
+					return nil, true
+				}
+			}
+			if gzUsed && isEncodingRejection(resp.StatusCode, respBody) {
+				g.markGzipDisabled(cand.Name())
+				gzUsed = false
+				body = plainBody
+				headers = upstreamHeaders(r.Header, rc.realKey, len(body))
+				continue
+			}
+			if !healUsed && g.deps.Healer != nil {
+				healCtx := rc.RequestContext
+				healCtx.Body = body
+				if healed := g.deps.Healer.Heal(&healCtx, &cand, resp.StatusCode, respBody); healed != nil && !bytes.Equal(healed, body) {
 					body = healed
-					rc.healUsed = true
+					plainBody = healed
+					gzUsed = false
+					healUsed = true
 					continue
 				}
 			}
@@ -351,9 +403,10 @@ func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config
 // handleStream proxies a streaming request. Upstream errors are buffered until
 // the first SSE event is committed; a plan-limit 429 (or a first-frame
 // response.failed quota error) fails over to the next candidate.
-func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *config.Config, rc *proxyRequest, cand Candidate, body []byte, headers http.Header, upstreamURL string, timeout time.Duration) (*candidateFailure, bool) {
+func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *config.Config, rc *proxyRequest, cand Candidate, body, plainBody []byte, gzUsed bool, headers http.Header, upstreamURL string, timeout time.Duration) (*candidateFailure, bool) {
 	maxRetries := intOr(cfg.Proxy.MaxRetries, 3)
-	for attempt := 0; attempt <= maxRetries+1; attempt++ {
+	healUsed := false
+	for attempt := 0; attempt <= maxRetries+2; attempt++ {
 		resp, err := g.doUpstream(r.Context(), cand.Profile, body, headers, upstreamURL, timeout)
 		if err != nil {
 			if clientAborted(r) {
@@ -380,6 +433,12 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 				g.markProfileRateLimited(cand.Name(), rl.ResumeAt, rl.Source)
 				return &candidateFailure{kind: "rate-limit", status: http.StatusTooManyRequests, resumeAt: rl.ResumeAt}, false
 			}
+			if g.deps.Retry429Mode == "retry-after" {
+				if ra := retryAfterSeconds(resp.Header); ra > 20 {
+					g.writeBufferedResponse(w, resp.StatusCode, resp.Header, data)
+					return nil, true
+				}
+			}
 			if attempt < maxRetries && g.backoff(r.Context(), attempt, cfg) {
 				continue
 			}
@@ -389,10 +448,21 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 		if resp.StatusCode >= 400 {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 			_ = resp.Body.Close()
-			if !rc.healUsed && g.deps.Healer != nil {
-				if healed := g.deps.Healer.Heal(&rc.RequestContext, &cand, resp.StatusCode, data); healed != nil && !bytes.Equal(healed, body) {
+			if gzUsed && isEncodingRejection(resp.StatusCode, data) {
+				g.markGzipDisabled(cand.Name())
+				gzUsed = false
+				body = plainBody
+				headers = upstreamHeaders(r.Header, rc.realKey, len(body))
+				continue
+			}
+			if !healUsed && g.deps.Healer != nil {
+				healCtx := rc.RequestContext
+				healCtx.Body = body
+				if healed := g.deps.Healer.Heal(&healCtx, &cand, resp.StatusCode, data); healed != nil && !bytes.Equal(healed, body) {
 					body = healed
-					rc.healUsed = true
+					plainBody = healed
+					gzUsed = false
+					healUsed = true
 					continue
 				}
 			}
@@ -414,11 +484,14 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 		g.breakerSuccess(cand.Name())
 		pump := &streamPump{
 			g:      g,
+			r:      r,
+			cfg:    cfg,
 			w:      w,
 			rc:     rc,
 			cand:   cand,
 			status: resp.StatusCode,
 			header: resp.Header,
+			idle:   time.Duration(intOr(cfg.Proxy.StreamIdleTimeout, 120000)) * time.Millisecond,
 		}
 		if fail := pump.run(resp); fail != nil {
 			return fail, false
@@ -467,27 +540,54 @@ func (c *cancelOnClose) Close() error {
 // without having written a single byte.
 type streamPump struct {
 	g      *Gateway
+	r      *http.Request
+	cfg    *config.Config
 	w      http.ResponseWriter
 	rc     *proxyRequest
 	cand   Candidate
 	status int
 	header http.Header
+	idle   time.Duration
 
 	prelude       bytes.Buffer
 	started       bool
 	counts        usageCounts
 	model         string
 	streamFailure string
+	clientGone    bool
+	idleTimedOut  atomic.Bool
 }
 
 func (p *streamPump) run(resp *http.Response) *candidateFailure {
 	defer func() { _ = resp.Body.Close() }()
 	reader := bufio.NewReaderSize(resp.Body, 32*1024)
+	var idleTimer *time.Timer
+	if p.idle > 0 {
+		idleTimer = time.AfterFunc(p.idle, func() {
+			p.idleTimedOut.Store(true)
+			_ = resp.Body.Close()
+		})
+		defer idleTimer.Stop()
+	}
+	done := make(chan struct{})
+	defer close(done)
+	if p.r != nil {
+		go func() {
+			select {
+			case <-p.r.Context().Done():
+				_ = resp.Body.Close()
+			case <-done:
+			}
+		}()
+	}
 	for {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			if p.started {
-				_, _ = p.w.Write(line)
+				if _, werr := p.w.Write(line); werr != nil {
+					p.clientGone = true
+					return nil
+				}
 			} else {
 				p.prelude.Write(line)
 			}
@@ -500,12 +600,21 @@ func (p *streamPump) run(resp *http.Response) *candidateFailure {
 			if p.started && len(bytes.TrimSpace(line)) == 0 {
 				flushResponse(p.w)
 			}
+			if idleTimer != nil {
+				idleTimer.Reset(p.idle)
+			}
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) || clientAborted(nil) {
-				break
+			if p.clientGone || (p.r != nil && p.r.Context().Err() != nil) {
+				p.clientGone = true
+				return nil
 			}
-			if p.started {
+			if p.idleTimedOut.Load() {
+				// Idle before the first content event: no byte reached the
+				// client yet, so the request may still fail over.
+				if !p.started {
+					return &candidateFailure{kind: "proxy", status: http.StatusGatewayTimeout}
+				}
 				break
 			}
 			break

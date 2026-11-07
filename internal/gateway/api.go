@@ -95,6 +95,8 @@ type RequestContext struct {
 	Session        string
 	Client         string
 	TurnKind       string
+	Group          string
+	GroupSource    string
 	ClientIP       string
 	Header         http.Header
 	Start          time.Time
@@ -134,8 +136,12 @@ type Deps struct {
 	State         state.Store
 	Policy        Policy
 	Healer        Healer
+	VisionBridge  VisionBridge
 	RateSelector  RateSelector
 	Transport     http.RoundTripper
+	// Retry429Mode is "retry-after" to reproduce the legacy behaviour of
+	// passing a 429 through instead of retrying when Retry-After > 20s.
+	Retry429Mode string
 }
 
 // RateSelector supplies accounting multipliers owned by the store layer
