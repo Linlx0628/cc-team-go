@@ -265,11 +265,11 @@ remote compact（会话压缩）是 Codex 的**私有服务端压缩协议，走
 
 > ⚠️ **Go 版面板是 SPA + JSON API**：不再由服务端一次性渲染整页 HTML，页面框架与静态资源先加载，数据再按接口拉取。旧版「整页 HTML 4.85MB」的问题在 Go 版不适用，但仍有两类成本：**接口返回的数据量**（成员数 × 方案数）与**前端渲染的表格行数**。
 
-- **进设置页慢**：先看 DevTools → Network 里 `/api/settings` 的 Size 与耗时。Go 版**没有内置 gzip**，JSON 按原字节传输；请在前置 nginx 开 `gzip on; gzip_types application/json;`（注意 `index.html` 不缓存 + hash 资源长缓存）。SSE 流式响应不能压缩。
+- **进设置页慢**：先看 DevTools → Network 里 `/api/settings` 的 Size 与耗时。Go 版**内置了控制面 gzip**：`/api/*`、`/wiki/` 与 SPA 静态资源在请求带 `Accept-Encoding: gzip` 时自动压缩（`internal/httpgzip`），数据面 `/v1/*` 的 SSE/WS 永不压缩。前置 nginx 可继续保留 `gzip on;` 作为兜底（注意 `index.html` 不缓存 + hash 资源长缓存）。
 - **保存后卡顿**：Go 版面板是 SPA，保存走 JSON 接口后由前端更新视图；如果仍感觉整页刷新，多为前端重新拉取全量设置数据（`GET /api/settings`）导致，可先看接口耗时。
 - **还想更快**：合并长期不用的方案、清理已离职成员（成员/方案数直接决定 `GET /api/settings` 的体积与表格渲染量）。
 
-**排查压缩是否生效**：DevTools → Network 看 `/api/settings` 响应头是否有 `Content-Encoding: gzip`；没有说明前置反代未开 gzip（Go 版自身不压缩，见 [面板响应压缩](mechanism-proxy.md#面板响应压缩)）。
+**排查压缩是否生效**：DevTools → Network 看 `/api/settings` 响应头是否有 `Content-Encoding: gzip`；没有说明请求未带 `Accept-Encoding: gzip`（Go 版自身会压缩，见 [面板响应压缩](mechanism-proxy.md#面板响应压缩)）。
 
 ## 忘记管理密码？
 
