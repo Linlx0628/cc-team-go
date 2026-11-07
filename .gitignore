@@ -1,0 +1,22 @@
+# build
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# local config / secrets
+/config.local.*
+*.env
+.env*
+
+# data & artifacts
+/data/
+/coverage/
+/tmp/
+/backups/
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/

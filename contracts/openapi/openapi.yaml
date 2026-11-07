@@ -1,0 +1,101 @@
+openapi: 3.1.0
+info:
+  title: CC Team API
+  version: 0.1.0
+  description: |
+    CC Team 网关与管理 API 契约（P0 v0.1 草稿，逐步补齐路由）。
+    数据面 /v1/* 用于 Claude Code（Anthropic Messages）与 Codex（OpenAI Responses）。
+servers:
+  - url: /
+tags:
+  - name: system
+  - name: data-plane
+  - name: admin
+  - name: member
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: 健康检查
+      security: []
+      responses:
+        "200":
+          description: 进程健康
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+  /v1/messages:
+    post:
+      tags: [data-plane]
+      operationId: postMessages
+      summary: Anthropic Messages 透明代理（Claude Code）
+      description: P0 仅占位，P2 补齐请求/响应与 SSE 契约。
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: 上游响应（JSON 或 SSE）
+        default:
+          $ref: "#/components/responses/ProxyError"
+  /v1/responses:
+    post:
+      tags: [data-plane]
+      operationId: postResponses
+      summary: OpenAI Responses 透明代理（Codex）
+      description: P0 仅占位，P2 补齐请求/响应与 SSE 契约。
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      responses:
+        "200":
+          description: 上游响应（JSON 或 SSE）
+        default:
+          $ref: "#/components/responses/ProxyError"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 虚拟 Key（jx- 前缀）
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: tm_token
+  responses:
+    ProxyError:
+      description: 代理错误（两协议形状不同，P0 冻结 fixture）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+        role:
+          type: string
+        version:
+          type: string
+        uptime_seconds:
+          type: number
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string

@@ -1,0 +1,10 @@
+{
+  "listen": ":6789",
+  "database": {
+    "driver": "postgres",
+    "dsn": "postgres://cc_team:change-me@localhost:5432/cc_team?sslmode=disable"
+  },
+  "log": {
+    "level": "info"
+  }
+}
