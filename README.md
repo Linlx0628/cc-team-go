@@ -1,54 +1,131 @@
-# cc-team-go
+# CC Team（Go 后端）
 
-CC Team 的 Go 后端仓库：AI 编码网关（Claude Code / Codex 透明代理）+ 管理 API + 统计/配额/点数/通知 + 代码评审调度。
+面向 Claude Code 与 Codex 团队的 AI 编码网关 + 管理后台。数据面把 Anthropic Messages
+（`/v1/messages`）与 OpenAI Responses（`/v1/responses`）请求透明转发到多个上游，控制面提供
+成员/方案/额度/点数/统计/代码评审等全部管理能力。
 
-> 状态：**P0 骨架**（可构建、可启动、/health 可用）。完整重构方案见旧仓库 `token-monitor/refactor-plan/REFACTOR-PLAN.md` v1.2；前端仓库为 `../cc-team-vue`，两个独立仓库，无文件交叉。
+- 后端：Go 1.27（`go.mod` 要求 1.26+），单二进制、多角色
+- 数据库：PostgreSQL 18（默认）/ MySQL 8 / SQLite（lite 单机）
+- 共享状态：Redis（standard/K8s 多实例）或进程内内存（lite）
+- 对象存储：本地 NVMe FS（默认，性能最高）/ S3 兼容（MinIO、OSS、COS、OBS）
+- 前端：独立仓库 `../cc-team-vue`（Vue 3 + TypeScript），按本仓库 `contracts/openapi` 生成类型
 
-## 需求
+## 架构
 
-- Go 1.24+（本机开发用 1.27.3 验证）
-- PostgreSQL 18（默认）/ MySQL 8 / SQLite（lite）——P1 起接入
-- Docker（可选）
+| 入口 | 角色 | 职责 |
+|---|---|---|
+| `cmd/cc-team` | all | lite 单进程：网关 + 管理 + 后台任务 |
+| `cmd/gateway` | gateway | 数据面 `/v1/*`（无状态，可水平扩展，LB 无需 sticky） |
+| `cmd/admin` | admin | 控制面 `/api/*`、SPA 静态资源、接入脚本、MCP |
+| `cmd/worker` | worker | 定时任务（剪枝、上游额度刷新、自动配额、评审 tick） |
+| `cmd/review-worker` | review-worker | 独立代码评审池，消费 `code_review_runs` 持久队列 |
+| `cmd/cc-load` | — | 压测工具（延迟分位/吞吐） |
+| `cmd/cc-etl` | — | 旧版 SQLite → PG/MySQL/SQLite 数据迁移 |
 
-## 快速开始
+多实例部署时：gateway/admin 可复制多份，Redis 承担限流/并发/粘性/熔断/领导选举，对象存储
+承担评审工作区与导出产物，代码评审任务由 review-worker 池消费，无需 sticky LB。
+
+## 快速开始（lite，SQLite）
 
 ```bash
-make build          # 产出 bin/{cc-team,gateway,admin,worker,review-worker}
-./bin/cc-team -version
-./bin/cc-team -config config.example.json   # 默认 :6789
+make build
+cp config.example.yaml /tmp/cc-team.yaml   # 或自定义
+./bin/cc-team -config /tmp/cc-team.yaml    # 默认 :6789
 curl -s localhost:6789/health | jq
-make test
-make lint
+curl -s localhost:6789/readyz | jq
+curl -s localhost:6789/metrics | head
 ```
 
-进程角色（P1 起按角色拆分部署）：
+首次启动会自动执行 migrations（`database.autoMigrate: true`）。管理密码：设置
+`admin.passwordHash`（scrypt）或沿用旧版明文 `dashboardPassword`（启动时自动哈希并清空）。
+两者都为空时管理 API 免登录（仅建议本地开发）。
 
-| 入口 | 角色 | 说明 |
-|---|---|---|
-| `cmd/cc-team` | all | 单二进制 lite：所有角色同进程 |
-| `cmd/gateway` | gateway | 数据面 `/v1/*` 代理 |
-| `cmd/admin` | admin | 控制面 `/api/*` 与页面 |
-| `cmd/worker` | worker | 记账/统计/配额/通知等后台任务 |
-| `cmd/review-worker` | review-worker | 代码评审任务消费者（独立池） |
+前端联调：
 
-## 目录
-
-```
-cmd/                进程入口
-internal/           业务域（gateway/admin/store/config/quota/points/schedule/
-                    notifier/upstreamquota/observability/platform/blob/review/worker）
-migrations/         PG18 / MySQL 8 / SQLite 三套 DDL（P0-07）
-contracts/openapi/  OpenAPI 3.1 契约源（后端为 API 所有者）
-deploy/             Compose / Helm / deb·rpm 打包
-testdata/fixtures/  golden 契约用例（P0-03）
-scripts/            ETL / 回放 / 压测 / 发布
-docs/               工程、数据字典、基线、迁移手册
+```bash
+cd ../cc-team-vue && pnpm install && pnpm dev   # 代理 /api /v1 /health /mcp /wiki 到 :6789
 ```
 
 ## 配置
 
-当前骨架读取 JSON（`config.example.json`）；P0-10 切换为 YAML + 环境变量覆盖，数据库连接支持 `postgres|mysql|sqlite` 与 DSN/账号由部署者提供。
+配置读取顺序：YAML/JSON 文件 → 环境变量覆盖（`CC_LISTEN`、`CC_PORT`、
+`CC_ADMIN_PASSWORD`、`CC_DB_DRIVER`、`CC_DB_DSN`、`CC_REDIS_URL`、`CC_STATE_DRIVER`、
+`CC_BLOB_DRIVER`、`CC_BLOB_DIR`、`CC_LOG_LEVEL` 等）。完整示例见 `config.example.yaml`，
+旧版 `token-monitor/config.json` 可直接被 `Load` 兼容读取（测试：`legacy_compat_test.go`）。
 
-## 路线图
+关键运维目录（建议挂载持久卷）：
 
-P0 契约冻结与基线（3 周）→ P1 平台骨架 → P2 数据面 → P3 控制面 → P4 前端联调 → P5 迁移 → P6 切换。详见旧仓库 `refactor-plan/P0-TASKS.md`。
+| 路径 | 内容 |
+|---|---|
+| `database.dsn` 指向的库 | 全部业务数据（35 张表） |
+| `blob.dir`（默认 `/var/lib/cc-team/blobs`） | 评审工作区/导出产物/图片缓存 |
+| `wiki/`（或 `CC_WIKI_DIR`） | 用户手册（docsify，`/wiki/` 免登录） |
+| `logs/` | 如启用请求日志时的 JSONL |
+
+## 部署
+
+- **Docker Compose（standard）**：`deploy/compose/docker-compose.yml`（PG18 + Redis + MinIO profile）
+- **Docker Compose（lite）**：`deploy/dev/docker-compose.yml`（SQLite + memory state + FS blob）
+- **systemd 原生**：`deploy/packaging/cc-team.service` + `install.sh`
+- **deb/rpm 发行包**：`deploy/packaging/build-release.sh`（按角色/架构产出 tar.gz）
+- **K8s**：`deploy/helm/`（占位，按角色拆 Deployment）
+
+健康检查：`GET /health`（活）、`GET /readyz`（DB 就绪）、`GET /metrics`（Prometheus 文本）。
+优雅退出等待后台任务与记账批次落库；建议 `TimeoutStopSec=45`。
+
+## 数据迁移（旧 Node 版 → Go 版）
+
+```bash
+./bin/cc-etl -source /path/to/data.db -target-driver postgres \
+  -target-dsn "postgres://cc:cc@localhost:5432/cc_team?sslmode=disable" -verify
+```
+
+特性：只读源库、批量 INSERT、`ON CONFLICT DO NOTHING`/`INSERT IGNORE` 幂等可重跑、
+保留自增 id 与引用、DryRun、行数校验。正式切换前先停写旧进程并备份，再 ETL → 校验 → 切流量。
+
+## 开发与测试
+
+```bash
+make build       # 编译全部入口到 bin/
+make test        # go test ./...
+make vet
+make fmt-check
+go test -race ./internal/gateway ./internal/store
+```
+
+测试栈：SQLite 临时库 + `migrations.FS` 跑真实 DDL；gateway 用 `httptest` mock 上游覆盖
+非流式/流式/重试/failover/自愈链/WS；`internal/app` 有端到端测试（代理 → 异步记账 →
+`/api/stats` → 成员用量 → 接入脚本）；`internal/etl` 覆盖幂等与引用完整性。
+
+压测：
+
+```bash
+go run ./cmd/cc-load -url http://127.0.0.1:6789/v1/messages -key jx-demo \
+  -n 2000 -c 200 -model glm-4-plus
+```
+
+## API 契约
+
+- 全量 OpenAPI 3.1：`contracts/openapi/openapi.yaml`（150 paths / 154 operations / 59 schemas）
+- 数据字典：`docs/data-dictionary.md`
+- 双协议保真清单：`docs/protocol-contract.md`
+- 前端类型生成：`cd ../cc-team-vue && pnpm gen:api`
+
+鉴权：管理端为服务端会话 cookie + CSRF；成员端为虚拟 Key（`jx-...`，Bearer/Authorization/
+`?key=`）；`/wiki/`、`/health`、`/readyz`、`/metrics` 与接入脚本匿名访问；`/mcp` 仅 POST+成员 Key。
+
+## 单管理员与安全
+
+按产品决策不实现多管理员：单账号 + 服务端可撤销会话 + 改密；上游真实 Key 只存服务端、所有
+管理读接口掩码返回；会话令牌与 CSRF 校验使用常量时间比较；代码评审 webhook 校验 HMAC 与
+delivery-id 幂等。
+
+## 状态
+
+已实现：双协议网关（SSE 流式/重试/failover/熔断/粘性/自愈链/WS compact/图片桥注入点/gzip
+降级）、记账与统计、配额/点数/签到/加量、方案与调度、额度池、上游额度查询（21 平台）、
+通知（6 渠道）、代码评审（持久队列 + 独立 worker + 管理/成员端点 + webhook）、成员自助 API、
+MCP、接入脚本、多库迁移、ETL、部署脚手架、metrics/readyz。
+
+进行中：产出质量分析（`production`）、报表导出（HTML/XLSX）、golden fixtures 回放、
+PG18/MySQL8 真库验证、压测基线与运维手册。
