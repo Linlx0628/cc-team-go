@@ -859,11 +859,12 @@ var leaderboardDims = map[string]leaderboardDim{
 		hint:      "平均单轮新增上下文 = 未命中缓存的输入 token / 请求数。越低越省。本期请求 ≥50 次才参与排名。",
 		minSample: 50, sampleKey: "requests", supported: true},
 	"code_quality": {key: "code_quality", label: "代码质量", unit: "分", direction: "desc",
-		hint: "依赖 production 事件数据，尚未迁移。", supported: false},
+		hint:      "净产出行质量分：100×(0.5×(1-改动失败率)+0.3×验证密度+0.2×(1-重写率))。本期编辑 ≥10 次才参与排名。",
+		minSample: 10, sampleKey: "edits", supported: true},
 	"code_lines": {key: "code_lines", label: "代码行数", unit: "行", direction: "desc",
-		hint: "依赖 production 事件数据，尚未迁移。", supported: false},
+		hint: "净产出行数 = 新增行 - 删除行（仅代码文件，排除文档）。", supported: true},
 	"efficiency": {key: "efficiency", label: "效率比", unit: "token/行", direction: "asc",
-		hint: "依赖 production 事件数据，尚未迁移。", supported: false},
+		hint: "每个净产出行的输出 token：越低越省。", minSample: 1, sampleKey: "lines", supported: true},
 }
 
 func leaderboardDimOf(raw string) leaderboardDim {
@@ -917,11 +918,48 @@ func (s *Server) handleLeaderboard(w http.ResponseWriter, r *http.Request) {
 	if base["window"] == "" {
 		base["window"] = "week"
 	}
-	if !dim.supported {
-		base["note"] = "该维度依赖 production 事件数据（代码评审/工具事件），尚未迁移到 Go；本轮先返回空列表。可用维度：tokens、requests、cacheRate、contextHealth。"
-		base["dimensions"] = leaderboardDimensionList()
-		writeJSON(w, http.StatusOK, base)
-		return
+	type prodMetric struct {
+		netLines   int64
+		edits      int64
+		value      float64
+		tokenLines float64
+		hasValue   bool
+	}
+	prod := map[string]prodMetric{}
+	if dim.key == "code_quality" || dim.key == "code_lines" || dim.key == "efficiency" {
+		if svc, err := s.productionService(); err == nil {
+			if summ, err := svc.Summary(ctx, from, to); err == nil {
+				for _, row := range summ.Rows {
+					m := prodMetric{netLines: row.NetLines, edits: row.EditCount}
+					switch dim.key {
+					case "code_quality":
+						if row.FailRate != nil && row.RewriteRate != nil && row.VerifyDensity != nil && row.EditCount >= 10 {
+							score := 100 * (0.5*(1-*row.FailRate) + 0.3*miscMinFloat(*row.VerifyDensity, 1) + 0.2*(1-*row.RewriteRate))
+							if score < 0 {
+								score = 0
+							}
+							if score > 100 {
+								score = 100
+							}
+							m.value = miscRound(score, 1)
+							m.hasValue = true
+						}
+					case "code_lines":
+						m.value = float64(row.NetLines)
+						m.hasValue = true
+					case "efficiency":
+						if row.TokenPerLine != nil && row.NetLines > 0 {
+							m.value = miscRound(*row.TokenPerLine, 1)
+							m.tokenLines = *row.TokenPerLine
+							m.hasValue = true
+						}
+					}
+					prod[row.UserKey] = m
+				}
+			} else {
+				s.log.Warn("leaderboard production summary", "err", err)
+			}
+		}
 	}
 
 	profileWhere, profileBinds, _, ok := s.miscProfileClause(cfg, r)
@@ -1040,12 +1078,25 @@ func (s *Server) handleLeaderboard(w http.ResponseWriter, r *http.Request) {
 			if a.requests > 0 {
 				value = miscRound(float64(a.input)/float64(a.requests), 1)
 			}
+		case "code_quality", "code_lines", "efficiency":
+			if m, ok := prod[a.key]; ok && m.hasValue {
+				value = m.value
+			}
 		}
 		tier := "ok"
 		if dim.minSample > 0 {
 			sample := a.requests
-			if dim.sampleKey == "requests" {
+			switch dim.sampleKey {
+			case "requests":
 				sample = a.requests
+			case "edits":
+				sample = prod[a.key].edits
+			case "lines":
+				if prod[a.key].netLines > 0 {
+					sample = 1
+				} else {
+					sample = 0
+				}
 			}
 			if value != nil && sample < dim.minSample {
 				tier = "low"
@@ -1161,6 +1212,13 @@ func leaderboardDimensionList() []map[string]any {
 		out = append(out, item)
 	}
 	return out
+}
+
+func miscMinFloat(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // ───────────────────────────── /api/notifications ─────────────────────────────

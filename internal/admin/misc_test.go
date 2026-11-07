@@ -343,18 +343,30 @@ func TestMiscLeaderboard(t *testing.T) {
 	}
 }
 
-// TestMiscLeaderboardUnsupportedDimension 说明三维依赖 production 数据。
-func TestMiscLeaderboardUnsupportedDimension(t *testing.T) {
+// TestMiscLeaderboardProductionDimension：质量/行数/效率三维已由 production
+// Summary 提供（无数据时 rows 为空且维度标记 available）。
+func TestMiscLeaderboardProductionDimension(t *testing.T) {
 	_, m := newMiscEnv(t)
 	resp, raw := m.get("/api/leaderboard?window=week&dimension=code_quality")
 	mustStatus(t, resp, http.StatusOK)
 	body := decodeMap(t, raw)
-	if rows := body["rows"].([]any); len(rows) != 0 {
-		t.Fatalf("unsupported dimension rows = %v", body["rows"])
+	if dim := body["dimension"]; dim != "code_quality" {
+		t.Fatalf("dimension = %v", dim)
 	}
-	note, _ := body["note"].(string)
-	if !strings.Contains(note, "production") {
-		t.Fatalf("note = %q", note)
+	rows, _ := body["rows"].([]any)
+	if len(rows) != 0 {
+		t.Fatalf("rows = %v", rows)
+	}
+	dims, _ := body["dimensions"].([]any)
+	found := false
+	for _, item := range dims {
+		m := item.(map[string]any)
+		if m["key"] == "code_quality" && m["available"] == true {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("code_quality dimension not marked available: %v", dims)
 	}
 }
 
