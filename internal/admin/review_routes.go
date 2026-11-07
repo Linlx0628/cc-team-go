@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,7 +72,8 @@ func (rr *reviewRoutes) register(mux *http.ServeMux) {
 	mux.Handle("POST /api/code-review/runs/resolve", s.adminWrite(rr.handleResolveQuery))
 	mux.Handle("POST /api/code-review/runs/{id}/resolve", s.adminWrite(rr.handleResolvePath))
 	mux.Handle("POST /api/code-review/runs/{id}/retry", s.adminWrite(rr.handleRunRetry))
-	mux.Handle("POST /api/code-review/runs/notify", s.adminWrite(rr.handleRunNotify))
+	mux.Handle("POST /api/code-review/runs/notify", s.adminWrite(rr.handleRunNotify)) // legacy: id in body
+	mux.Handle("POST /api/code-review/runs/{id}/notify", s.adminWrite(rr.handleRunNotify))
 	mux.Handle("POST /api/code-review/comment/dismiss", s.adminWrite(rr.handleDismissBody))
 	mux.Handle("POST /api/code-review/comment/{cid}/dismiss", s.adminWrite(rr.handleDismissPath))
 	mux.Handle("POST /api/code-review/self-check", s.adminWrite(rr.handleSelfCheck))
@@ -610,8 +613,17 @@ func (rr *reviewRoutes) handleRunRetry(w http.ResponseWriter, r *http.Request) {
 // handleRunNotify re-sends one run's result through the configured notification
 // channels (manual resend from the admin UI).
 func (rr *reviewRoutes) handleRunNotify(w http.ResponseWriter, r *http.Request) {
+	// New REST route carries the id in the path; the legacy route posts {id}.
 	id, ok := pathInt(r, "id")
 	if !ok {
+		var body struct {
+			ID int64 `json:"id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err == nil && body.ID > 0 {
+			id, ok = body.ID, true
+		}
+	}
+	if !ok || id <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid run id")
 		return
 	}
@@ -649,7 +661,10 @@ func (rr *reviewRoutes) handleRunNotify(w http.ResponseWriter, r *http.Request) 
 		Force:     true,
 	})
 	rr.s.auditEvent(r, "code-review.run.notify", fmt.Sprintf("#%d", id), fmt.Sprintf("runId=%d", id))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runId": id})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "runId": id,
+		"message": fmt.Sprintf("已发送评审结果通知（运行 #%d）", id),
+	})
 }
 
 // ---- admin: comments ------------------------------------------------------

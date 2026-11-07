@@ -9,6 +9,7 @@
 - 共享状态：Redis（standard/K8s 多实例）或进程内内存（lite）
 - 对象存储：本地 NVMe FS（默认，性能最高）/ S3 兼容（MinIO、OSS、COS、OBS）
 - 前端：独立仓库 `../cc-team-vue`（Vue 3 + TypeScript），按本仓库 `contracts/openapi` 生成类型
+- 用户手册：`wiki/`（docsify，`/wiki/` 免登录，Go 版已按实际行为重写）
 
 ## 架构
 
@@ -50,7 +51,8 @@ cd ../cc-team-vue && pnpm install && pnpm dev   # 代理 /api /v1 /health /mcp /
 
 配置读取顺序：YAML/JSON 文件 → 环境变量覆盖（`CC_LISTEN`、`CC_PORT`、
 `CC_ADMIN_PASSWORD`、`CC_DB_DRIVER`、`CC_DB_DSN`、`CC_REDIS_URL`、`CC_STATE_DRIVER`、
-`CC_BLOB_DRIVER`、`CC_BLOB_DIR`、`CC_LOG_LEVEL` 等）。完整示例见 `config.example.yaml`，
+`CC_BLOB_DRIVER`、`CC_BLOB_DIR`、`CC_BLOB_S3_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY/REGION/FORCE_PATH_STYLE`、
+`CC_ADMIN_USERNAME`、`CC_LOG_LEVEL` 等）。完整示例见 `config.example.yaml`，
 旧版 `token-monitor/config.json` 可直接被 `Load` 兼容读取（测试：`legacy_compat_test.go`）。
 
 关键运维目录（建议挂载持久卷）：
@@ -95,7 +97,14 @@ go test -race ./internal/gateway ./internal/store
 
 测试栈：SQLite 临时库 + `migrations.FS` 跑真实 DDL；gateway 用 `httptest` mock 上游覆盖
 非流式/流式/重试/failover/自愈链/WS；`internal/app` 有端到端测试（代理 → 异步记账 →
-`/api/stats` → 成员用量 → 接入脚本）；`internal/etl` 覆盖幂等与引用完整性。
+`/api/stats` → 成员用量 → 接入脚本 → `/{suffix}/v1/*` 旧路径）；`internal/etl` 覆盖幂等与引用完整性；
+`internal/golden` 有 14 个旧版录制 fixture 回放；端到端冒烟脚本：
+
+```bash
+./scripts/e2e.sh              # 本地一键：构建 + sqlite 栈 + mock 上游 + 全量 HTTP 冒烟
+./scripts/e2e.sh --postgres    # 额外冒烟 PostgreSQL 18（docker）
+./scripts/e2e.sh --base-url http://127.0.0.1:6789 --password ... --member-key jx-e2e
+```
 
 压测：
 
@@ -109,6 +118,7 @@ go run ./cmd/cc-load -url http://127.0.0.1:6789/v1/messages -key jx-demo \
 - 全量 OpenAPI 3.1：`contracts/openapi/openapi.yaml`（150 paths / 154 operations / 59 schemas）
 - 数据字典：`docs/data-dictionary.md`
 - 双协议保真清单：`docs/protocol-contract.md`
+- golden 回放说明：`docs/golden.md`；多库/压测验证：`docs/VALIDATION.md`；端到端冒烟：`docs/e2e.md`
 - 前端类型生成：`cd ../cc-team-vue && pnpm gen:api`
 
 鉴权：管理端为服务端会话 cookie + CSRF；成员端为虚拟 Key（`jx-...`，Bearer/Authorization/
@@ -122,17 +132,20 @@ delivery-id 幂等。
 
 ## 状态
 
-已实现：双协议网关（SSE 流式/重试/failover/熔断/粘性/自愈链/WS compact/图片桥注入点/gzip
-降级/并发采样）、记账与统计（`/api/stats` 全旧形状 + 掩码 + 配额矩阵）、配额/点数/签到/加量、
+已实现：双协议网关（SSE 流式/重试/failover/熔断/粘性/自愈链/WS compact/图片桥真实转写（辅助模型路由 +
+image_bridge_cache 缓存 + 失败降级）/gzip 降级/并发采样）、记账与统计（`/api/stats` 全旧形状 + 掩码 + 配额矩阵）、配额/点数/签到/加量、
 方案与调度、额度池、上游额度查询（21 平台，10 个已实现查询）、通知（6 渠道）、代码评审
 （持久队列 + 独立 worker + 管理/成员端点/webhook/通知）、成员自助 API、MCP、接入脚本、
 产出质量分析（工具事件采集→指标/项目归因/告警/成本/HTML 报告）、报表导出（HTML/XLSX/CSV +
-export_jobs）、数据管理（导入预览/应用/清空/导出/统计清理/运维动作）、排行榜 7 维、
+export_jobs）、方案单模型消耗归因（`/api/plan-model-analysis`）、数据管理（导入预览/应用/清空/导出/
+统计清理/运维动作）、排行榜 7 维（质量/行数/效率已接 production 指标）、
 会话/半小时/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
-metrics/readyz、golden fixtures 回放（14 例）。
+metrics/readyz、golden fixtures 回放（14 例）、端到端 HTTP 冒烟（121 项，`scripts/e2e.sh`）。
 
 压测基线（mock 上游、本机）：非流式 3,000 请求 / 并发 300 → 0 失败、24,642 rps、
 p50 11ms / p95 17ms / p99 22ms；SSE 1,200 请求 / 并发 120 → 0 失败、12,987 rps。
 详见 `docs/VALIDATION.md`。
 
-后续：真实上游/长时 soak 验证、Helm chart 完整化、对象存储 S3 端到端联调、wiki 手册更新。
+后续：真实上游/长时 soak 验证、Helm chart 完整化、对象存储 S3 端到端联调、以及 wiki NOTES 中
+明确标注「未迁移」的旧版本机能力（百炼控制台一键授权、本机凭据读取、Codex compact v2 私有条目翻译、
+上传预算、面板 gzip、秒级并发内存环等）。

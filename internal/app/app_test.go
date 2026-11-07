@@ -111,6 +111,19 @@ func TestBootEndToEnd(t *testing.T) {
 		t.Fatalf("upstream hits = %d, want 1", hits)
 	}
 
+	// Legacy suffix entry point must reach the gateway too.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/glm/v1/messages", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", "jx-test")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("suffix request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("suffix /glm/v1/messages status = %d, want 200", resp.StatusCode)
+	}
+
 	// Models are synthesised locally.
 	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer jx-test")
@@ -152,7 +165,7 @@ func TestBootEndToEnd(t *testing.T) {
 		t.Fatalf("stats users = %+v", payload.Users)
 	}
 	u, ok := payload.Users["jx-test****"]
-	if !ok || u.TotalRequests != 1 {
+	if !ok || u.TotalRequests != 2 { // /v1/messages + /glm/v1/messages
 		t.Fatalf("stats users = %+v", payload.Users)
 	}
 	if len(payload.Daily) != 1 {

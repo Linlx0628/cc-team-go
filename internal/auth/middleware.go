@@ -70,13 +70,20 @@ func (m *Manager) RequireCSRF(next http.Handler) http.Handler {
 			token = r.Form.Get("_csrf")
 		}
 		if token == "" {
-			if c, err := r.Cookie(CSRFCookie); err == nil {
-				token = c.Value
-			}
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "missing csrf token"})
+			return
 		}
 		if subtle.ConstantTimeCompare([]byte(token), []byte(s.CSRF)) != 1 {
-			writeJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf token"})
-			return
+			// Legacy double-submit: a client may echo the tm_csrf cookie value in
+			// the header/form instead of the per-session secret.
+			cookieOK := false
+			if c, err := r.Cookie(CSRFCookie); err == nil && c.Value != "" {
+				cookieOK = subtle.ConstantTimeCompare([]byte(token), []byte(c.Value)) == 1
+			}
+			if !cookieOK {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "invalid csrf token"})
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

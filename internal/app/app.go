@@ -241,6 +241,10 @@ func (a *App) Hooks() platform.Hooks {
 					a.MCP.ServeHTTP(w, r)
 					return
 				}
+				if gatewayOwns(r.URL.Path) {
+					a.Gateway.Handler().ServeHTTP(w, r)
+					return
+				}
 				if a.memberOwns(r) {
 					memberMux.ServeHTTP(w, r)
 					return
@@ -378,6 +382,23 @@ func listenPort(listen string) int {
 }
 
 // Close flushes accounting and closes shared resources.
+// gatewayOwns reports paths owned by the data plane that are not under /v1/
+// (the legacy /{suffix}/v1/messages|responses|models entry points).
+func gatewayOwns(path string) bool {
+	if path == "/v1" || strings.HasPrefix(path, "/v1/") {
+		return false // already served by the explicit /v1/ route
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) < 3 || parts[1] != "v1" {
+		return false
+	}
+	switch parts[2] {
+	case "messages", "responses", "models":
+		return true
+	}
+	return false
+}
+
 func (a *App) Close() {
 	if a.Store != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

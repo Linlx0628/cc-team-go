@@ -15,8 +15,12 @@ type usageRecorder struct {
 }
 
 func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) error {
+	profile := ev.Suffix
+	if profile == "" {
+		profile = ev.Profile
+	}
 	use := store.UsageEvent{
-		Profile:               ev.Profile,
+		Profile:               profile,
 		UserKey:               ev.UserKey,
 		UserName:              ev.UserName,
 		Date:                  ev.Date,
@@ -40,7 +44,7 @@ func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) e
 			UserKey:               ev.UserKey,
 			At:                    ev.CreatedAt,
 			Day:                   ev.Date,
-			Profile:               ev.Profile,
+			Profile:               profile,
 			Model:                 ev.Model,
 			Protocol:              ev.Protocol,
 			Client:                ev.Client,
