@@ -24,6 +24,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/gateway"
+	"cc-team-go/internal/httpgzip"
 	"cc-team-go/internal/mcp"
 	"cc-team-go/internal/member"
 	"cc-team-go/internal/notifier"
@@ -225,6 +226,8 @@ func (a *App) Hooks() platform.Hooks {
 			if a.Admin != nil {
 				a.Admin.Register(adminMux)
 			}
+			memberHandler := httpgzip.Middleware(memberMux)
+			adminHandler := httpgzip.Middleware(adminMux)
 			mux.HandleFunc("/metrics", a.Metrics.TextHandler)
 			mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
 				if err := a.Hooks().Ready(); err != nil {
@@ -246,10 +249,10 @@ func (a *App) Hooks() platform.Hooks {
 					return
 				}
 				if a.memberOwns(r) {
-					memberMux.ServeHTTP(w, r)
+					memberHandler.ServeHTTP(w, r)
 					return
 				}
-				adminMux.ServeHTTP(w, r)
+				adminHandler.ServeHTTP(w, r)
 			})))
 		},
 		Ready: func() error {
