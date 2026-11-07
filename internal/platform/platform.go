@@ -40,6 +40,9 @@ const (
 // the shared lifecycle. Background runs in its own goroutine and must return
 // when ctx is cancelled; the process waits for it during graceful shutdown.
 type Hooks struct {
+	// Mount registers the role's application routes. It runs after the shared
+	// /health endpoint is registered and before the server starts.
+	Mount      func(mux *http.ServeMux)
 	Background func(ctx context.Context) error
 	Ready      func() error
 }
@@ -103,6 +106,9 @@ func RunRole(cfg *config.Config, role Role, hooks Hooks) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler(role, hooks))
+	if hooks.Mount != nil {
+		hooks.Mount(mux)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
