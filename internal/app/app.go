@@ -35,6 +35,7 @@ import (
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
 	"cc-team-go/internal/upstreamquota"
+	"cc-team-go/internal/visionbridge"
 	"cc-team-go/internal/worker"
 	"cc-team-go/migrations"
 )
@@ -66,6 +67,7 @@ type App struct {
 	Concur  *concurrency.Tracker
 	Produce *production.Service
 	Notify  *notifier.Notifier
+	Vision  *visionbridge.Service
 	Log     *slog.Logger
 
 	opts Options
@@ -129,6 +131,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 	})
 
 	eng := policy.New(func() *config.Config { return mgr.Current() }, a.Store, log)
+	a.Vision = visionbridge.New(func() *config.Config { return mgr.Current() }, sqlDB, a.Dialect, log)
 	gw, err := gateway.New(func() *config.Config { return mgr.Current() }, gateway.Deps{
 		Recorder:      usageRecorder{st: a.Store},
 		ErrorRecorder: errorRecorder{st: a.Store},
@@ -138,6 +141,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		RateSelector:  eng,
 		Concurrency:   a.Concur,
 		Production:    productionObserver{svc: a.Produce},
+		VisionBridge:  a.Vision,
 	})
 	if err != nil {
 		sqlDB.Close()
