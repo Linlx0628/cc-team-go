@@ -139,6 +139,23 @@ func (m *Memory) Set(ctx context.Context, key, value string, ttl time.Duration) 
 	m.kv[key] = memValue{value: value, expiresAt: expires}
 }
 
+// SetNX stores value only when the key is absent or expired.
+func (m *Memory) SetNX(ctx context.Context, key, value string, ttl time.Duration) bool {
+	key = m.full(key)
+	now := time.Now()
+	var expires time.Time
+	if ttl > 0 {
+		expires = now.Add(ttl)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if v, ok := m.kv[key]; ok && (v.expiresAt.IsZero() || now.Before(v.expiresAt)) {
+		return false
+	}
+	m.kv[key] = memValue{value: value, expiresAt: expires}
+	return true
+}
+
 // Del removes a key.
 func (m *Memory) Del(ctx context.Context, key string) {
 	key = m.full(key)

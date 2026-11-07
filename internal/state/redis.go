@@ -144,6 +144,14 @@ func (r *Redis) Set(ctx context.Context, key, value string, ttl time.Duration) {
 	_ = r.client.Set(ctx, r.key(key), value, ttl).Err()
 }
 
+// SetNX stores a value only when the key does not exist.
+func (r *Redis) SetNX(ctx context.Context, key, value string, ttl time.Duration) bool {
+	ctx, cancel := r.ctx(ctx)
+	defer cancel()
+	ok, err := r.client.SetNX(ctx, r.key(key), value, ttl).Result()
+	return err == nil && ok
+}
+
 // Del removes a key.
 func (r *Redis) Del(ctx context.Context, key string) {
 	ctx, cancel := r.ctx(ctx)

@@ -32,6 +32,10 @@ type Store interface {
 	Get(ctx context.Context, key string) (string, bool)
 	// Set stores a string value with a TTL (zero means no expiry).
 	Set(ctx context.Context, key, value string, ttl time.Duration)
+	// SetNX stores value only when key does not exist (or has expired) and
+	// reports whether the caller became the owner. Used for leader election
+	// and lease-style jobs.
+	SetNX(ctx context.Context, key, value string, ttl time.Duration) bool
 	// Del removes a key.
 	Del(ctx context.Context, key string)
 	// Ping verifies the backend is reachable.
