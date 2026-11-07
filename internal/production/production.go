@@ -77,6 +77,9 @@ type Service struct {
 	cooldown       map[string]time.Time
 	settings       *Settings
 	settingsLoaded bool
+
+	obsMu      sync.Mutex
+	obsCursors map[string]int
 }
 
 type idleEpisode struct {

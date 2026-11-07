@@ -142,9 +142,28 @@ type Deps struct {
 	// Concurrency optionally observes in-flight requests for the admin
 	// concurrency workspace (nil disables sampling).
 	Concurrency ConcurrencyCounter
+	// Production optionally records tool events for the production quality
+	// workspace (nil disables tracking).
+	Production ProductionObserver
 	// Retry429Mode is "retry-after" to reproduce the legacy behaviour of
 	// passing a 429 through instead of retrying when Retry-After > 20s.
 	Retry429Mode string
+}
+
+// ProductionObserver receives request bodies for production tool-event
+// tracking. Enabled is cheap and is consulted before the body is parsed.
+type ProductionObserver interface {
+	Enabled(ctx context.Context) bool
+	ObserveBody(ctx context.Context, meta ProductionMeta, protocol string, body []byte) (int, error)
+}
+
+// ProductionMeta carries request attribution for production tracking.
+type ProductionMeta struct {
+	UserKey  string
+	UserName string
+	Profile  string
+	Session  string
+	Model    string
 }
 
 // ConcurrencyCounter receives Enter/Exit around each proxied request.

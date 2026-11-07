@@ -141,6 +141,22 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 		defer g.deps.Concurrency.Exit()
 	}
 
+	if g.deps.Production != nil && g.deps.Production.Enabled(r.Context()) {
+		profileName := rc.Suffix
+		if rc.Profile != nil && rc.Profile.Name != "" {
+			profileName = rc.Profile.Name
+		}
+		meta := ProductionMeta{UserKey: rc.UserKey, UserName: rc.UserName, Profile: profileName, Session: rc.Session, Model: rc.ResolvedModel}
+		body := rc.Body
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if _, err := g.deps.Production.ObserveBody(ctx, meta, string(rc.Protocol), body); err != nil {
+				g.logger().Debug("production observe", "error", err)
+			}
+		}()
+	}
+
 	pointsMode := g.deps.RateSelector.PointsMode(rc.UserKey)
 	candidates := g.buildCandidates(cfg, rc, ib, pointsMode)
 	if len(candidates) == 0 && profile != nil {

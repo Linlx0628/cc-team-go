@@ -30,6 +30,7 @@ import (
 	"cc-team-go/internal/observability"
 	"cc-team-go/internal/platform"
 	"cc-team-go/internal/policy"
+	"cc-team-go/internal/production"
 	"cc-team-go/internal/review"
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
@@ -63,6 +64,7 @@ type App struct {
 	MCP     *mcp.Server
 	Metrics *observability.Metrics
 	Concur  *concurrency.Tracker
+	Produce *production.Service
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
 
@@ -88,6 +90,11 @@ func Boot(configPath string, opts Options) (*App, error) {
 	}
 	a.DB, a.Dialect = sqlDB, dialect
 	a.Concur = concurrency.New(sqlDB, dialect, log)
+	a.Produce, err = production.New(production.Deps{DB: sqlDB, Dialect: dialect, Config: mgr, Logger: log})
+	if err != nil {
+		sqlDB.Close()
+		return nil, errors.New("build production: " + err.Error())
+	}
 
 	if cfg.Database.AutoMigrate {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -130,6 +137,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Policy:        eng,
 		RateSelector:  eng,
 		Concurrency:   a.Concur,
+		Production:    productionObserver{svc: a.Produce},
 	})
 	if err != nil {
 		sqlDB.Close()
@@ -298,6 +306,24 @@ func (a *App) runBackground(ctx context.Context) error {
 			Run: func(jobCtx context.Context) error {
 				_, _, err := a.Store.PruneIfNeeded(jobCtx, time.Now())
 				return err
+			},
+		},
+		{
+			Name:     "production-alerts",
+			Interval: time.Minute,
+			Timeout:  time.Minute,
+			Run: func(jobCtx context.Context) error {
+				if !a.Config.Current().ProductionTracking.Enabled {
+					return nil
+				}
+				alerts, err := a.Produce.ScanAlerts(jobCtx)
+				if err != nil {
+					return err
+				}
+				if len(alerts) > 0 {
+					a.Log.Info("production alerts", "count", len(alerts))
+				}
+				return nil
 			},
 		},
 		{
