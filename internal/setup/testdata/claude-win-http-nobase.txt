@@ -1,0 +1,100 @@
+$ErrorActionPreference = "Stop"
+# CC-Team Claude Code 一键接入 (Windows) — 成员: 测试成员甲
+# 幂等脚本：可重复执行；只管理 env 里的 ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 两个键
+$claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
+New-Item -ItemType Directory -Force -Path $claude | Out-Null
+$settingsPath = Join-Path $claude "settings.json"
+$ts = Get-Date -Format "yyyyMMddHHmmss"
+$url = "http://gw.example.test:9443"
+$key = "jx-SENTINELKEY-0001"
+$bak = $null
+function Rollback {
+  Write-Host "[提示] 配置更新失败，正在恢复原始文件 ..."
+  if ($bak -and (Test-Path $bak)) { Copy-Item $bak $settingsPath -Force }
+  Write-Host "[提示] 已恢复原始内容，你的数据未受影响。请把以上输出发给管理员排查。"
+  exit 1
+}
+if (Test-Path $settingsPath) {
+  $bak = "$settingsPath.backup-ccteam-$ts"
+  Copy-Item $settingsPath $bak
+  Write-Host "已备份原配置 → settings.json.backup-ccteam-$ts"
+}
+
+Write-Host "[1/3] 合并 $settingsPath 的 env 段 ..."
+$tmp = "$settingsPath.tmp-ccteam-$ts"
+$cfg = $null
+$prevBase = ""
+$prevKey = ""
+try {
+  if (Test-Path $settingsPath) {
+    $raw = [System.IO.File]::ReadAllText($settingsPath)
+    if ($raw.Trim()) { $cfg = $raw | ConvertFrom-Json }
+  }
+  if ($null -eq $cfg) { $cfg = [pscustomobject]@{} }
+  if ($cfg -isnot [pscustomobject]) { throw "settings.json 顶层不是对象" }
+  if ($cfg.PSObject.Properties.Name -contains "env") {
+    $envObj = $cfg.env
+    if ($envObj -isnot [pscustomobject]) { throw "settings.json 的 env 不是对象" }
+    if ($envObj.PSObject.Properties.Name -contains "ANTHROPIC_BASE_URL") { $prevBase = [string]$envObj.ANTHROPIC_BASE_URL }
+    if ($envObj.PSObject.Properties.Name -contains "ANTHROPIC_AUTH_TOKEN") { $prevKey = [string]$envObj.ANTHROPIC_AUTH_TOKEN }
+    elseif ($envObj.PSObject.Properties.Name -contains "ANTHROPIC_API_KEY") { $prevKey = [string]$envObj.ANTHROPIC_API_KEY }
+    if ($envObj.PSObject.Properties.Name -contains "ANTHROPIC_BASE_URL") { $envObj.ANTHROPIC_BASE_URL = $url }
+    else { $envObj | Add-Member -NotePropertyName ANTHROPIC_BASE_URL -NotePropertyValue $url }
+    if ($envObj.PSObject.Properties.Name -contains "ANTHROPIC_AUTH_TOKEN") { $envObj.ANTHROPIC_AUTH_TOKEN = $key }
+    else { $envObj | Add-Member -NotePropertyName ANTHROPIC_AUTH_TOKEN -NotePropertyValue $key }
+  } else {
+    $envObj = [pscustomobject]@{ ANTHROPIC_BASE_URL = $url; ANTHROPIC_AUTH_TOKEN = $key }
+    $cfg | Add-Member -NotePropertyName env -NotePropertyValue $envObj
+  }
+  # -Depth 必须显式给：PS 5.1 的 ConvertTo-Json 默认只走 2 层，成员文件里的 permissions/hooks
+  # 这种嵌套结构会直接被截断成字符串，写出去等于把人家配置改坏。
+  $json = $cfg | ConvertTo-Json -Depth 100
+  [System.IO.File]::WriteAllText($tmp, $json + [Environment]::NewLine)
+}
+catch { Rollback }
+
+Write-Host "[2/3] 校验结果 ..."
+try {
+  $check = [System.IO.File]::ReadAllText($tmp) | ConvertFrom-Json
+  $ok = $false
+  if ($check.PSObject.Properties.Name -contains "env") {
+    $ce = $check.env
+    if ($ce.PSObject.Properties.Name -contains "ANTHROPIC_AUTH_TOKEN" -and $ce.ANTHROPIC_AUTH_TOKEN -eq $key -and $ce.ANTHROPIC_BASE_URL -eq $url) { $ok = $true }
+  }
+  if (-not $ok) { throw "写入后校验失败" }
+  Move-Item -Force $tmp $settingsPath
+}
+catch { Rollback }
+
+# 冲突提醒：只提示，绝不擅自删成员的键。
+if ([System.IO.File]::ReadAllText($settingsPath) -match '"ANTHROPIC_API_KEY"') {
+  Write-Host "[提示] 你的 settings.json 里已有 ANTHROPIC_API_KEY。网关两种认证头都收"
+  Write-Host "       (Authorization: Bearer 与 x-api-key)，但两个键同时存在时 Claude Code 用哪个"
+  Write-Host "       取决于版本。建议只保留本次写入的 ANTHROPIC_AUTH_TOKEN，手动删掉 ANTHROPIC_API_KEY。"
+}
+if ($prevBase -and $prevBase -ne $url) {
+  Write-Host "[提示] 原有 ANTHROPIC_BASE_URL=$prevBase 已被替换为 $url（原文件已备份）"
+}
+if ($prevKey) {
+  Write-Host "[提示] 原有凭据已被替换（原文件已备份）"
+}
+
+Write-Host "[3/3] 检查网关连通性 ..."
+try {
+  $null = Invoke-WebRequest -UseBasicParsing -Uri "http://gw.example.test:9443/api/my-usage" -Headers @{ Authorization = "Bearer jx-SENTINELKEY-0001" } -TimeoutSec 8
+  Write-Host "[OK] 网关连通正常，虚拟 Key 校验通过"
+} catch {
+  Write-Host "[提示] 连通检查未通过——请确认本机可以访问 http://gw.example.test:9443，且该 Key 未被管理员禁用（配置本身已完成）"
+}
+
+Write-Host ""
+Write-Host "========== 本次操作摘要 =========="
+Write-Host "1. 备份："
+if ($bak) { Write-Host "   原配置 → $bak" } else { Write-Host "   （首次安装，无需备份）" }
+Write-Host "2. 更新 $settingsPath"
+Write-Host "   只改了 env 段里的 ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 两个键，"
+Write-Host "   permissions / hooks / statusLine / model 等其他内容原样保留。"
+Write-Host "   网关地址：http://gw.example.test:9443"
+Write-Host "3. 生效方式：重开一个终端（或重启 Claude Code）——已运行的会话不会重读 settings.json。"
+Write-Host "----------------------------------"
+Write-Host "如需恢复原配置：把对应的 settings.json.backup-ccteam-$ts 复制回原名即可。"

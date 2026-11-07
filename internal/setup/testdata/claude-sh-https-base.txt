@@ -1,0 +1,173 @@
+#!/bin/sh
+# CC-Team Claude Code 一键接入 — 成员: 测试成员甲
+# 幂等脚本：可重复执行；只管理 env 里的 ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 两个键
+set -e
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+SETTINGS="$CLAUDE_DIR/settings.json"
+TS="$(date +%Y%m%d%H%M%S)"
+URL_VALUE="https://gw.example.test:9443/team1"
+KEY_VALUE="jx-SENTINELKEY-0001"
+
+# settings.json 是 JSON，不是行结构：用 sed/awk 硬切，遇到字符串里含 } 或转义引号就会切错，
+# 而且是**静默**切错 —— 成员的 permissions/hooks 被弄坏且没有任何提示。所以必须有一个真解析器。
+# 探测顺序按「Claude Code 用户机器上的实际装机率」：node（npm 装法自带运行时）→ python3
+# （macOS 12.3 起只剩 CLT 桩，没装 Xcode 命令行工具时不可用）→ jq（默认谁都不装，但装了它的
+# 机器通常也没有 node）。刻意**不列裸 python**：python2 的 open(...,encoding=) 直接报错，
+# 把它算作「有解析器」等于制造一次静默失败。
+JSON_TOOL=""
+for t in node python3 jq; do
+  if command -v "$t" > /dev/null 2>&1; then JSON_TOOL="$t"; break; fi
+done
+
+# 合并：读原文件 → 只改 env 里的两个键 → 写出新文件，同时把原值记进报告文件供稍后提示。
+json_merge() {   # json_merge <原文件> <输出文件> <报告文件>；读环境变量 CCDEV_URL / CCDEV_KEY
+  case "$JSON_TOOL" in
+    node)
+      CCDEV_URL="$URL_VALUE" CCDEV_KEY="$KEY_VALUE" node -e '
+        var fs=require("fs"),src=process.argv[1],dst=process.argv[2],rep=process.argv[3];
+        var txt="";try{txt=fs.readFileSync(src,"utf8")}catch(e){}
+        var d=txt.trim()?JSON.parse(txt):{};
+        if(typeof d!=="object"||d===null||Array.isArray(d))throw new Error("settings.json 顶层不是对象");
+        var env=(d.env&&typeof d.env==="object"&&!Array.isArray(d.env))?d.env:{};
+        fs.writeFileSync(rep,"PREV_BASE_URL="+(env.ANTHROPIC_BASE_URL||"")+"\nPREV_KEY="+(env.ANTHROPIC_AUTH_TOKEN||env.ANTHROPIC_API_KEY||""));
+        env.ANTHROPIC_BASE_URL=process.env.CCDEV_URL;
+        env.ANTHROPIC_AUTH_TOKEN=process.env.CCDEV_KEY;
+        d.env=env;
+        fs.writeFileSync(dst,JSON.stringify(d,null,2)+"\n");
+      ' "$1" "$2" "$3" ;;
+    python3)
+      CCDEV_URL="$URL_VALUE" CCDEV_KEY="$KEY_VALUE" python3 -c '
+import json,os,sys
+src,dst,rep=sys.argv[1],sys.argv[2],sys.argv[3]
+txt=""
+if os.path.exists(src):
+    f=open(src,encoding="utf-8"); txt=f.read(); f.close()
+d=json.loads(txt) if txt.strip() else {}
+if not isinstance(d,dict): raise SystemExit("settings.json 顶层不是对象")
+env=d.get("env") if isinstance(d.get("env"),dict) else {}
+g=open(rep,"w",encoding="utf-8")
+g.write("PREV_BASE_URL="+(env.get("ANTHROPIC_BASE_URL") or "")+"\nPREV_KEY="+(env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY") or ""))
+g.close()
+env["ANTHROPIC_BASE_URL"]=os.environ["CCDEV_URL"]
+env["ANTHROPIC_AUTH_TOKEN"]=os.environ["CCDEV_KEY"]
+d["env"]=env
+g=open(dst,"w",encoding="utf-8"); g.write(json.dumps(d,indent=2,ensure_ascii=False)+"\n"); g.close()
+' "$1" "$2" "$3" ;;
+    jq)
+      # jq 分支不做类型纠正：.env 存在但不是对象时这里的 + 会直接报错，落到 rollback
+      # （文件未动）。宁可失败也不猜成员的结构。
+      jq -r '"PREV_BASE_URL=" + (.env.ANTHROPIC_BASE_URL // "") + "\nPREV_KEY=" + (.env.ANTHROPIC_AUTH_TOKEN // .env.ANTHROPIC_API_KEY // "")' "$1" > "$3"
+      jq --arg u "$URL_VALUE" --arg t "$KEY_VALUE" '.env = ((.env // {}) + {ANTHROPIC_BASE_URL:$u, ANTHROPIC_AUTH_TOKEN:$t})' "$1" > "$2" ;;
+  esac
+}
+# 校验必须真解析一次；grep 通过不代表是合法 JSON（"ANTHROPIC_AUTH_TOKEN" 这个字符串
+# 完全可能出现在一个被截断的文件里）。
+json_ok() {
+  case "$JSON_TOOL" in
+    node) node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$1" ;;
+    python3) python3 -c 'import json,sys;json.load(open(sys.argv[1],encoding="utf-8"))' "$1" ;;
+    jq) jq -e . "$1" > /dev/null ;;
+    *) return 1 ;;
+  esac
+}
+
+mkdir -p "$CLAUDE_DIR"
+NEED_MERGE=0
+if [ -s "$SETTINGS" ]; then NEED_MERGE=1; fi
+
+# 能力检查放在备份之前：做不到就一个字节都别动。留一个「其实没改过」的备份只会让人困惑，
+# 而写出半截 JSON 是不可逆的。
+if [ "$NEED_MERGE" = 1 ] && [ -z "$JSON_TOOL" ]; then
+  echo "[!] 本机没有 node / python3 / jq，无法安全地合并 JSON，已放弃改动。"
+  echo "    settings.json 保持原样。请按页面「手动配置」把下面这段合并进它的 env 段："
+  sed 's/^/    /' <<'CC_ENV_EOF'
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://gw.example.test:9443/team1",
+    "ANTHROPIC_AUTH_TOKEN": "jx-SENTINELKEY-0001"
+  }
+}
+CC_ENV_EOF
+  exit 1
+fi
+
+SETTINGS_BAK=""
+if [ "$NEED_MERGE" = 1 ]; then
+  SETTINGS_BAK="$SETTINGS.backup-ccteam-$TS"
+  cp "$SETTINGS" "$SETTINGS_BAK"
+  echo "已备份原配置 → settings.json.backup-ccteam-$TS"
+fi
+
+echo "[1/3] 合并 $SETTINGS 的 env 段 ..."
+TMP="$SETTINGS.tmp-ccteam-$TS"
+REPORT="$SETTINGS.report-ccteam-$TS"
+rollback() {
+  echo "[提示] 配置更新失败，正在恢复原始文件 ..."
+  rm -f "$TMP" "$REPORT"
+  if [ -n "$SETTINGS_BAK" ] && [ -f "$SETTINGS_BAK" ]; then cp "$SETTINGS_BAK" "$SETTINGS"; fi
+  echo "[提示] 已恢复原始内容，你的数据未受影响。请把以下输出发给管理员排查。"
+  exit 1
+}
+if [ "$NEED_MERGE" = 1 ]; then
+  json_merge "$SETTINGS" "$TMP" "$REPORT" || rollback
+else
+  # 首次安装（文件不存在或为空）：不必解析任何东西，纯 shell 写一份即可
+  cat > "$TMP" <<'CC_ENV_EOF'
+{
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://gw.example.test:9443/team1",
+    "ANTHROPIC_AUTH_TOKEN": "jx-SENTINELKEY-0001"
+  }
+}
+CC_ENV_EOF
+fi
+PREV_BASE_URL="$(sed -n 's/^PREV_BASE_URL=//p' "$REPORT" 2>/dev/null || true)"
+PREV_KEY="$(sed -n 's/^PREV_KEY=//p' "$REPORT" 2>/dev/null || true)"
+
+echo "[2/3] 校验结果 ..."
+if [ -s "$TMP" ] && json_ok "$TMP" && grep -q '"ANTHROPIC_AUTH_TOKEN"' "$TMP"; then
+  mv "$TMP" "$SETTINGS"
+  rm -f "$REPORT"
+else
+  rollback
+fi
+
+# 冲突提醒：只提示，绝不擅自删成员的键 —— 那才是真正的越权。
+if [ -f "$SETTINGS" ] && grep -q '"ANTHROPIC_API_KEY"' "$SETTINGS"; then
+  echo "[提示] 你的 settings.json 里已有 ANTHROPIC_API_KEY。网关两种认证头都收"
+  echo "       (Authorization: Bearer 与 x-api-key)，但两个键同时存在时 Claude Code 用哪个"
+  echo "       取决于版本。建议只保留本次写入的 ANTHROPIC_AUTH_TOKEN，手动删掉 ANTHROPIC_API_KEY。"
+fi
+if [ -n "$PREV_BASE_URL" ] && [ "$PREV_BASE_URL" != "$URL_VALUE" ]; then
+  echo "[提示] 原有 ANTHROPIC_BASE_URL=$PREV_BASE_URL 已被替换为 $URL_VALUE（原文件已备份）"
+fi
+if [ -n "$PREV_KEY" ]; then
+  echo "[提示] 原有凭据 $(printf '%s' "$PREV_KEY" | cut -c1-6)… 已被替换（原文件已备份）"
+fi
+if [ -n "$ANTHROPIC_BASE_URL" ] || [ -n "$ANTHROPIC_AUTH_TOKEN" ] || [ -n "$ANTHROPIC_API_KEY" ]; then
+  echo "[提示] 当前 shell 里已 export 过 ANTHROPIC_* 变量。settings.json 的 env 段**优先于**"
+  echo "       shell 变量，所以本次写入会生效；若你希望只用 shell 变量，请手动清空 env 段。"
+fi
+
+# 连通检查用 /api/my-usage 而不是 /v1/models：后者是 Responses 池的探测口，纯 Anthropic 成员
+# 的 Key 在那里必然拿不到验证。这个接口 Bearer 鉴权、只读、不转上游、不写请求日志，
+# 200 = 可达且 Key 有效。别顺手改回 /v1/models。
+echo "[3/3] 检查网关连通性 ..."
+if command -v curl > /dev/null 2>&1 && curl -fsS -m 8 -H "Authorization: Bearer jx-SENTINELKEY-0001" "https://gw.example.test:9443/api/my-usage" > /dev/null 2>&1; then
+  echo "[OK] 网关连通正常，虚拟 Key 校验通过"
+else
+  echo "[提示] 连通检查未通过——请确认本机可以访问 https://gw.example.test:9443，且该 Key 未被管理员禁用（配置本身已完成）"
+fi
+
+echo ""
+echo "========== 本次操作摘要 =========="
+echo "1. 备份："
+if [ -n "$SETTINGS_BAK" ]; then echo "   原配置 → $SETTINGS_BAK"; else echo "   （首次安装，无需备份）"; fi
+echo "2. 更新 $SETTINGS"
+echo "   只改了 env 段里的 ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN 两个键，"
+echo "   permissions / hooks / statusLine / model 等其他内容原样保留。"
+echo "   网关地址：https://gw.example.test:9443/team1"
+echo "3. 生效方式：重开一个终端（或重启 Claude Code）——已运行的会话不会重读 settings.json。"
+echo "----------------------------------"
+echo "如需恢复原配置：把对应的 settings.json.backup-ccteam-$TS 复制回原名即可。"
+echo "（例如 cp \"$SETTINGS.backup-ccteam-$TS\" \"$SETTINGS\"）"
