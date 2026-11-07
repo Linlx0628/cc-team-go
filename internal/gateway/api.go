@@ -1,0 +1,152 @@
+package gateway
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"cc-team-go/internal/config"
+	"cc-team-go/internal/state"
+)
+
+// Recorder receives one usage event per successfully proxied request. The
+// implementation is owned by the store layer; it is called after the response
+// is committed and must not block the response path.
+type Recorder interface {
+	RecordUsage(ctx context.Context, ev UsageEvent) error
+}
+
+// NopRecorder drops usage events. It is the default when Deps.Recorder is nil.
+type NopRecorder struct{}
+
+// RecordUsage implements Recorder.
+func (NopRecorder) RecordUsage(context.Context, UsageEvent) error { return nil }
+
+// ErrorRecorder optionally persists upstream/proxy errors. Errors are best
+// effort: a failing recorder never fails the proxied request.
+type ErrorRecorder interface {
+	RecordError(profile, userKey, userName, model, path string, status int, message string, at time.Time)
+}
+
+// UsageEvent is the accounting snapshot for one proxied request, aligned with
+// the usage_* / point_* tables of the core schema. All derived values are
+// frozen at completion time.
+type UsageEvent struct {
+	Profile   string
+	Suffix    string
+	Protocol  string
+	UserKey   string
+	UserName  string
+	Model     string
+	Client    string
+	Session   string
+	TurnKind  string
+	Date      string // Beijing business day, 2006-01-02
+	Hour      string // Beijing half-hour slot, "14:00" / "14:30"
+	CreatedAt time.Time
+
+	InputTokens         int64
+	OutputTokens        int64
+	CacheCreationTokens int64
+	CacheReadTokens     int64
+	StoreInputTokens    int64
+	BillableInputTokens int64
+	WeightedTokens      int64
+
+	BillingWeightedTokens int64
+	PointRate             float64
+	PointsMode            bool
+}
+
+// Candidate is one eligible upstream profile for the current request.
+type Candidate struct {
+	Profile *config.Profile
+	Suffix  string
+}
+
+// Name returns the stable profile name used for sticky and breaker bookkeeping.
+func (c Candidate) Name() string {
+	if c.Profile == nil {
+		return ""
+	}
+	if c.Profile.Name != "" {
+		return c.Profile.Name
+	}
+	return c.Suffix
+}
+
+// RequestContext is the plain-data view handed to policy and healer hooks.
+type RequestContext struct {
+	Protocol       config.Protocol
+	Suffix         string
+	IsDefaultEntry bool
+	Path           string
+	Query          string
+	APIKey         string
+	UserKey        string
+	UserName       string
+	SuperUser      bool
+	Profile        *config.Profile
+	Body           []byte
+	Model          string
+	ResolvedModel  string
+	IsStream       bool
+	Session        string
+	Client         string
+	TurnKind       string
+	ClientIP       string
+	Header         http.Header
+	Start          time.Time
+}
+
+// QuotaDetail mirrors the legacy Anthropic quota error payload.
+type QuotaDetail struct {
+	Used       int64   `json:"used"`
+	Limit      int64   `json:"limit"`
+	Remaining  int64   `json:"remaining"`
+	Source     string  `json:"source"`
+	RawUsed    int64   `json:"rawUsed"`
+	Discounted int64   `json:"discounted"`
+	Rate       float64 `json:"rate"`
+}
+
+// PointsDetail mirrors the legacy Anthropic profile-points error payload.
+type PointsDetail struct {
+	Profile     string `json:"profile"`
+	Scope       string `json:"scope"`
+	Used        int64  `json:"used"`
+	Limit       int64  `json:"limit"`
+	Remaining   int64  `json:"remaining"`
+	Period      string `json:"period"`
+	PeriodStart string `json:"periodStart"`
+	PeriodEnd   string `json:"periodEnd"`
+}
+
+// Deps is the explicit dependency set of the gateway. Every field is optional:
+// New fills in production defaults (memory state store, discard logger,
+// system clock, no-op recorder, default rate selector, default transport).
+type Deps struct {
+	Recorder      Recorder
+	ErrorRecorder ErrorRecorder
+	Logger        *slog.Logger
+	Clock         func() time.Time
+	State         state.Store
+	Policy        Policy
+	Healer        Healer
+	RateSelector  RateSelector
+	Transport     http.RoundTripper
+}
+
+// RateSelector supplies accounting multipliers owned by the store layer
+// (points mode, manual rate overrides, peak windows). The default
+// implementation derives everything from config.
+type RateSelector interface {
+	PointsMode(userKey string) bool
+	QuotaRate(p *config.Profile, model string, at time.Time) float64
+	CacheReadQuotaRate(p *config.Profile) float64
+	PointRate(p *config.Profile, model string, at time.Time) float64
+	Factor(userKey string, p *config.Profile) float64
+	ReadFactor() float64
+	WriteFactor() float64
+}
