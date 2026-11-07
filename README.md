@@ -123,9 +123,16 @@ delivery-id 幂等。
 ## 状态
 
 已实现：双协议网关（SSE 流式/重试/failover/熔断/粘性/自愈链/WS compact/图片桥注入点/gzip
-降级）、记账与统计、配额/点数/签到/加量、方案与调度、额度池、上游额度查询（21 平台）、
-通知（6 渠道）、代码评审（持久队列 + 独立 worker + 管理/成员端点 + webhook）、成员自助 API、
-MCP、接入脚本、多库迁移、ETL、部署脚手架、metrics/readyz。
+降级/并发采样）、记账与统计（`/api/stats` 全旧形状 + 掩码 + 配额矩阵）、配额/点数/签到/加量、
+方案与调度、额度池、上游额度查询（21 平台，10 个已实现查询）、通知（6 渠道）、代码评审
+（持久队列 + 独立 worker + 管理/成员端点/webhook/通知）、成员自助 API、MCP、接入脚本、
+产出质量分析（工具事件采集→指标/项目归因/告警/成本/HTML 报告）、报表导出（HTML/XLSX/CSV +
+export_jobs）、数据管理（导入预览/应用/清空/导出/统计清理/运维动作）、排行榜 7 维、
+会话/半小时/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
+metrics/readyz、golden fixtures 回放（14 例）。
 
-进行中：产出质量分析（`production`）、报表导出（HTML/XLSX）、golden fixtures 回放、
-PG18/MySQL8 真库验证、压测基线与运维手册。
+压测基线（mock 上游、本机）：非流式 3,000 请求 / 并发 300 → 0 失败、24,642 rps、
+p50 11ms / p95 17ms / p99 22ms；SSE 1,200 请求 / 并发 120 → 0 失败、12,987 rps。
+详见 `docs/VALIDATION.md`。
+
+后续：真实上游/长时 soak 验证、Helm chart 完整化、对象存储 S3 端到端联调、wiki 手册更新。
