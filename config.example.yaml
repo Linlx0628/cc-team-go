@@ -1,0 +1,113 @@
+# CC Team configuration example.
+#
+# Copy to config.yaml (or config.json — both are accepted) and adjust the
+# deployment sections. All legacy Node.js keys (profiles/users/quotaPools/...)
+# are read from the same document, so an existing config.json can be pointed at
+# directly via `-config /path/to/config.json`.
+#
+# Every value below is optional: unspecified settings fall back to the defaults
+# baked into internal/config.
+
+version: 1
+
+# Legacy-compatible top-level port (server.listen wins when set).
+port: 6789
+
+server:
+  listen: ":6789"
+  # Public base URL used in notifications and setup scripts.
+  baseURL: ""
+  readHeaderTimeoutSeconds: 10
+  idleTimeoutSeconds: 120
+  shutdownTimeoutSeconds: 20
+  # Only enable behind a trusted reverse proxy (LBs, ingress, nginx).
+  trustProxyHeaders: true
+  maxRequestBodyMB: 50
+
+database:
+  # postgres | mysql | sqlite
+  driver: postgres
+  dsn: "postgres://cc_team:change-me@localhost:5432/cc_team?sslmode=disable"
+  maxOpenConns: 20
+  maxIdleConns: 10
+  connMaxLifetimeSeconds: 1800
+  # Run pending migrations at startup (recommended for single binary deployments).
+  autoMigrate: true
+
+redis:
+  # Required when state.driver=redis (multi-instance deployments).
+  url: "redis://localhost:6379/0"
+  prefix: "cc:"
+  timeoutMs: 2000
+
+state:
+  # memory (lite / single node) | redis (standard / horizontal scaling)
+  driver: memory
+
+blob:
+  # fs (default, fastest local NVMe) | s3 | memory
+  driver: fs
+  fsDir: "./data/blobs"
+  s3:
+    endpoint: "http://localhost:9000"
+    region: ""
+    bucket: "cc-team"
+    accessKey: ""
+    secretKey: ""
+    useSSL: false
+    forcePathStyle: true
+
+admin:
+  username: "admin"
+  # Preferred: a scrypt hash produced by the running server (the legacy
+  # dashboardPassword is hashed automatically on first boot and cleared).
+  passwordHash: ""
+  sessionTTLHours: 168
+  # auto | always | never — whether the session cookie requires HTTPS.
+  cookieSecure: "auto"
+
+log:
+  level: info   # debug | info | warn | error
+  format: json  # json | text
+
+# ---------------------------------------------------------------------------
+# Legacy runtime data. The sections below are managed by the admin UI; they
+# are included here to document the shape operators may import.
+# ---------------------------------------------------------------------------
+profiles: {}
+users: {}
+quotaPools: {}
+defaultProfileGroup: []
+responsesProfileGroup: []
+restrictGroupSuffix: false
+
+proxy:
+  timeout: 191000
+  streamTimeout: 600000
+  maxRetries: 3
+  retryDelay: 1000
+  retryableStatusCodes: [429, 502, 503, 504]
+  maxConcurrentPerUser: 10
+  rateLimitPerMinute: 60
+  circuitBreakerFailures: 5
+  circuitBreakerCooldown: 30000
+  rateLimitFallbackSeconds: 120
+  streamIdleTimeout: 120000
+  stickySessionTtlSeconds: 300
+
+notifier:
+  enabled: false
+  minIntervalSeconds: 300
+  notifyRecovery: true
+
+codeReview:
+  enabled: false
+  maxParallelJobs: 2
+  timeout: 30
+
+upstreamQuota:
+  enabled: false
+  autoRefreshMinutes: 10
+  cacheSeconds: 60
+  timeoutMs: 10000
+  alertPercent: 20

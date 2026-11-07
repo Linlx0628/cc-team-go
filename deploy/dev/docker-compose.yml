@@ -1,0 +1,40 @@
+# Lite deployment: single binary + SQLite + local blob storage.
+# Ideal for a single-server, low-ops install (no external database).
+#
+#   cd deploy/dev
+#   docker compose up -d --build
+#
+# Data lives in the cc-appdata volume: /var/lib/cc-team/{data.db,blobs,config.yaml}.
+
+name: cc-team-lite
+
+services:
+  cc-team:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: cc-team:latest
+    restart: unless-stopped
+    environment:
+      CC_LISTEN: ":6789"
+      CC_DB_DRIVER: sqlite
+      CC_DB_DSN: "/var/lib/cc-team/data.db"
+      CC_STATE_DRIVER: memory
+      CC_BLOB_DRIVER: fs
+      CC_BLOB_FS_DIR: /var/lib/cc-team/blobs
+      CC_ADMIN_USERNAME: ${CC_ADMIN_USERNAME:-admin}
+      CC_ADMIN_PASSWORD: ${CC_ADMIN_PASSWORD:-change-me-now}
+      CC_LOG_LEVEL: ${CC_LOG_LEVEL:-info}
+      CC_LOG_FORMAT: json
+    ports:
+      - "${CC_PORT:-6789}:6789"
+    volumes:
+      - appdata:/var/lib/cc-team
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:6789/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  appdata:
