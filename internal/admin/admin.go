@@ -189,6 +189,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 
 	// Browser routes: SPA files and history fallback.
 	s.RegisterProduction(mux)
+	s.RegisterPlanAnalysis(mux)
 	s.RegisterExport(mux)
 	s.registerDataRoutes(mux)
 	s.RegisterMisc(mux)
