@@ -795,6 +795,27 @@ func (c *Config) applyEnv() {
 	if v := os.Getenv("CC_BLOB_FS_DIR"); v != "" {
 		c.Blob.FSDir = v
 	}
+	if v := os.Getenv("CC_BLOB_S3_ENDPOINT"); v != "" {
+		c.Blob.S3.Endpoint = v
+	}
+	if v := os.Getenv("CC_BLOB_S3_BUCKET"); v != "" {
+		c.Blob.S3.Bucket = v
+	}
+	if v := os.Getenv("CC_BLOB_S3_ACCESS_KEY"); v != "" {
+		c.Blob.S3.AccessKeyID = v
+	}
+	if v := os.Getenv("CC_BLOB_S3_SECRET_KEY"); v != "" {
+		c.Blob.S3.SecretAccessKey = v
+	}
+	if v := os.Getenv("CC_BLOB_S3_REGION"); v != "" {
+		c.Blob.S3.Region = v
+	}
+	if v := os.Getenv("CC_BLOB_S3_FORCE_PATH_STYLE"); v == "1" || strings.EqualFold(v, "true") {
+		c.Blob.S3.ForcePathStyle = true
+	}
+	if v := os.Getenv("CC_ADMIN_USERNAME"); v != "" {
+		c.Admin.Username = v
+	}
 	if v := os.Getenv("CC_LOG_LEVEL"); v != "" {
 		c.Log.Level = v
 	}
