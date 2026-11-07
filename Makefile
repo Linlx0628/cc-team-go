@@ -21,6 +21,8 @@ build:
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/admin ./cmd/admin
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/worker ./cmd/worker
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/review-worker ./cmd/review-worker
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cc-etl ./cmd/cc-etl
+	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cc-load ./cmd/cc-load
 
 test:
 	$(GO) test ./...

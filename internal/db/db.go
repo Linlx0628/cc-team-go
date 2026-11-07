@@ -184,7 +184,7 @@ func Migrate(ctx context.Context, sqlDB *sql.DB, d *Dialect, fsys fs.FS) error {
 			}
 		}
 		if !failed {
-			if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", v, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			if _, err := tx.ExecContext(ctx, d.Rebind("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)"), v, time.Now().UTC().Format(time.RFC3339)); err != nil {
 				_ = tx.Rollback()
 				return fmt.Errorf("record migration %s: %w", v, err)
 			}

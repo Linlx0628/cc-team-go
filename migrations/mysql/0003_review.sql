@@ -13,12 +13,12 @@
 -- delivery_id 上；投递方把平台前缀一起编码进 delivery_id（github:<uuid>）保证跨平台不撞。
 
 ALTER TABLE code_review_runs
-  ADD COLUMN lease_owner VARCHAR(191) NULL,
+  ADD COLUMN lease_owner VARCHAR(64) NULL,
   ADD COLUMN lease_until_ms BIGINT NULL,
   ADD COLUMN heartbeat_at_ms BIGINT NULL,
   ADD COLUMN attempt BIGINT NOT NULL DEFAULT 0,
   ADD COLUMN cancel_requested BIGINT NOT NULL DEFAULT 0,
-  ADD COLUMN delivery_id VARCHAR(191) NULL,
+  ADD COLUMN delivery_id VARCHAR(64) NULL,
   ADD COLUMN error_class TEXT NULL;
 
 -- 领取候选：按状态过滤、按 id 顺序（最早的先跑）

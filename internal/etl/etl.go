@@ -296,16 +296,20 @@ func copyTable(ctx context.Context, src, target *sql.DB, dialect *db.Dialect, ta
 	if !table.PreserveID {
 		columns = removeColumn(columns, "id")
 	}
-	selectSQL := "SELECT " + strings.Join(columns, ", ") + " FROM " + table.Name
+	quoted := make([]string, len(columns))
+	for i, c := range columns {
+		quoted[i] = quoteIdent(dialect, c)
+	}
+	selectSQL := "SELECT " + strings.Join(quoted, ", ") + " FROM " + quoteIdent(dialect, table.Name)
 	rows, err := src.QueryContext(ctx, selectSQL)
 	if err != nil {
 		return tr, fmt.Errorf("select source: %w", err)
 	}
 	defer rows.Close()
 
-	insertPrefix := "INSERT INTO " + table.Name + " (" + strings.Join(columns, ", ") + ") VALUES "
+	insertPrefix := "INSERT INTO " + quoteIdent(dialect, table.Name) + " (" + strings.Join(quoted, ", ") + ") VALUES "
 	if dialect.Name() == "mysql" {
-		insertPrefix = "INSERT IGNORE INTO " + table.Name + " (" + strings.Join(columns, ", ") + ") VALUES "
+		insertPrefix = "INSERT IGNORE INTO " + quoteIdent(dialect, table.Name) + " (" + strings.Join(quoted, ", ") + ") VALUES "
 	}
 
 	placeholders := "(" + strings.TrimSuffix(strings.Repeat("?,", len(columns)), ",") + ")"
@@ -471,3 +475,14 @@ func Verify(ctx context.Context, opts Options) (map[string][2]int64, error) {
 }
 
 var _ fs.FS = migrations.FS
+
+// quoteIdent quotes a table or column identifier for the target dialect so
+// reserved words such as MySQL's "key" work across all three engines.
+func quoteIdent(d *db.Dialect, name string) string {
+	switch d.Name() {
+	case "mysql":
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	default:
+		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	}
+}
