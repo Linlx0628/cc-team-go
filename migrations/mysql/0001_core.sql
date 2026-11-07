@@ -70,8 +70,8 @@ CREATE TABLE usage_hourly (
 );
 CREATE TABLE errors (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  profile TEXT NOT NULL,
-  time TEXT NOT NULL,
+  `profile` VARCHAR(191) NOT NULL,
+  `time` VARCHAR(191) NOT NULL,
   user_name TEXT,
   user_key TEXT,
   status_code BIGINT,
@@ -92,7 +92,7 @@ CREATE TABLE quota_adjust_history (
   time TEXT NOT NULL
 );
 CREATE TABLE kv_meta (
-  key VARCHAR(191) PRIMARY KEY,
+  `key` VARCHAR(191) PRIMARY KEY,
   value TEXT NOT NULL
 );
 CREATE TABLE usage_hourly_model (
@@ -138,11 +138,11 @@ CREATE TABLE check_ins (
 );
 CREATE TABLE quota_requests (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_key TEXT NOT NULL,
+  `user_key` VARCHAR(191) NOT NULL,
   username TEXT,
   reason TEXT,
   amount BIGINT,
-  status TEXT NOT NULL DEFAULT 'pending',
+  `status` VARCHAR(191) NOT NULL DEFAULT 'pending',
   admin_note TEXT,
   created_at TEXT NOT NULL,
   handled_at TEXT,
@@ -155,8 +155,8 @@ CREATE TABLE image_bridge_cache (
 );
 CREATE TABLE tool_events (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  time TEXT NOT NULL,
-  user_key TEXT NOT NULL,
+  `time` VARCHAR(191) NOT NULL,
+  `user_key` VARCHAR(191) NOT NULL,
   user_name TEXT,
   profile TEXT,
   session TEXT,
@@ -174,7 +174,7 @@ CREATE TABLE tool_events (
 );
 CREATE TABLE production_alerts (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  time TEXT NOT NULL,
+  `time` VARCHAR(191) NOT NULL,
   user_key TEXT NOT NULL,
   user_name TEXT,
   kind TEXT NOT NULL,
@@ -209,9 +209,9 @@ CREATE TABLE usage_daily_client (
 );
 CREATE TABLE code_review_runs (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  repo_id TEXT NOT NULL,
+  `repo_id` VARCHAR(191) NOT NULL,
   repo_name TEXT NOT NULL,
-  trigger TEXT NOT NULL,
+  `trigger` TEXT NOT NULL,
   actor TEXT,
   branch TEXT,
   from_commit TEXT,
@@ -262,9 +262,9 @@ CREATE TABLE code_review_runs (
 CREATE TABLE code_review_comments (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
   run_id BIGINT NOT NULL,
-  repo_id TEXT NOT NULL,
+  `repo_id` VARCHAR(191) NOT NULL,
   idx BIGINT NOT NULL,
-  path TEXT NOT NULL,
+  `path` VARCHAR(191) NOT NULL,
   start_line BIGINT,
   end_line BIGINT,
   content TEXT,
@@ -345,8 +345,8 @@ CREATE TABLE point_check_ins (
 );
 CREATE TABLE point_requests (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_key TEXT NOT NULL,
-  day TEXT NOT NULL,
+  `user_key` VARCHAR(191) NOT NULL,
+  `day` VARCHAR(191) NOT NULL,
   created_at BIGINT NOT NULL,
   profile TEXT NOT NULL,
   model TEXT,
@@ -363,10 +363,10 @@ CREATE TABLE point_requests (
 );
 CREATE TABLE point_grants (
   id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  user_key TEXT NOT NULL,
+  `user_key` VARCHAR(191) NOT NULL,
   points BIGINT NOT NULL,
   starts_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
+  `expires_at` VARCHAR(191) NOT NULL,
   note TEXT,
   created_at TEXT NOT NULL,
   created_by TEXT,
@@ -394,26 +394,26 @@ CREATE TABLE admin_sessions (
   user_agent TEXT,
   created_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
+  `expires_at` VARCHAR(191) NOT NULL,
   revoked_at TEXT
 );
 CREATE TABLE idempotency_keys (
   idem_key VARCHAR(191) PRIMARY KEY,
   scope TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  expires_at TEXT NOT NULL
+  `expires_at` VARCHAR(191) NOT NULL
 );
 CREATE TABLE export_jobs (
   id VARCHAR(191) PRIMARY KEY,
   kind TEXT NOT NULL,
-  status TEXT NOT NULL,
+  `status` VARCHAR(191) NOT NULL,
   params_json TEXT NOT NULL DEFAULT '{}',
   file_path TEXT,
   file_name TEXT,
   size BIGINT DEFAULT 0,
   error TEXT,
   created_by TEXT,
-  created_at TEXT NOT NULL,
+  `created_at` VARCHAR(191) NOT NULL,
   started_at TEXT,
   finished_at TEXT
 );
@@ -433,7 +433,7 @@ CREATE INDEX idx_usage_daily_client_date ON usage_daily_client(date);
 CREATE INDEX idx_cr_runs_repo ON code_review_runs(repo_id, id DESC);
 CREATE INDEX idx_cr_runs_created ON code_review_runs(created_at);
 CREATE INDEX idx_cr_comments_run ON code_review_comments(run_id, idx);
-CREATE INDEX idx_cr_comments_path ON code_review_comments(repo_id, path, id DESC);
+CREATE INDEX idx_cr_comments_path ON code_review_comments(repo_id, path(191), id DESC);
 CREATE INDEX idx_usage_daily_user_date ON usage_daily(user_key, date);
 CREATE INDEX idx_point_usage_bucket ON point_usage(granularity, bucket_start, user_key);
 CREATE INDEX idx_point_requests_user_id ON point_requests(user_key, id DESC);
