@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/gateway"
+	"cc-team-go/internal/mcp"
 	"cc-team-go/internal/member"
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/platform"
@@ -56,6 +58,7 @@ type App struct {
 	Member  *member.Server
 	Quota   *upstreamquota.Service
 	Review  *review.Service
+	MCP     *mcp.Server
 	Notify  *notifier.Notifier
 	Log     *slog.Logger
 
@@ -157,6 +160,24 @@ func Boot(configPath string, opts Options) (*App, error) {
 		a.Admin = srv
 		a.Member = member.New(member.Options{Config: mgr, Store: a.Store, Logger: log})
 	}
+	if a.Admin != nil && a.Member != nil {
+		wikiDir := os.Getenv("CC_WIKI_DIR")
+		if wikiDir == "" {
+			wikiDir = "wiki"
+		}
+		mcpSrv, mcpErr := mcp.New(mcp.Options{
+			Config:  a.Config,
+			Member:  a.Member.Handler(),
+			Admin:   a.Admin.Handler(),
+			WikiDir: wikiDir,
+			Logger:  log,
+		})
+		if mcpErr != nil {
+			sqlDB.Close()
+			return nil, errors.New("build mcp server: " + mcpErr.Error())
+		}
+		a.MCP = mcpSrv
+	}
 
 	a.opts = opts
 	return a, nil
@@ -183,6 +204,10 @@ func (a *App) Hooks() platform.Hooks {
 				a.Admin.Register(adminMux)
 			}
 			mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if a.MCP != nil && r.URL.Path == "/mcp" {
+					a.MCP.ServeHTTP(w, r)
+					return
+				}
 				if a.memberOwns(r) {
 					memberMux.ServeHTTP(w, r)
 					return
