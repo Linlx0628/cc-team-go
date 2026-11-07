@@ -10,10 +10,14 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"cc-team-go/internal/auth"
+	"cc-team-go/internal/biztime"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
+	"cc-team-go/internal/notifier"
+	"cc-team-go/internal/store"
 )
 
 // Options wires the control-plane server to its dependencies. All fields
@@ -28,6 +32,14 @@ type Options struct {
 	Dialect *db.Dialect
 	// Auth provides session middleware, login/logout handlers and CSRF.
 	Auth *auth.Manager
+	// Store provides quota daily ops, points grants, quota requests and the
+	// audit log helpers. When nil a store bound to DB/Dialect is created.
+	Store *store.Store
+	// Notifier sends the settings-page test notification. When nil a notifier
+	// reading the live configuration is created.
+	Notifier *notifier.Notifier
+	// Now overrides the clock (tests); defaults to biztime.Now.
+	Now func() time.Time
 	// Logger receives operational logs (audit failures, static issues).
 	Logger *slog.Logger
 	// StaticDir is the SPA build directory served for browser routes. When
@@ -40,13 +52,16 @@ type Options struct {
 
 // Server is the control-plane HTTP handler set.
 type Server struct {
-	cfg    *config.Manager
-	db     *sql.DB
-	d      *db.Dialect
-	auth   *auth.Manager
-	log    *slog.Logger
-	audit  *auditor
-	static http.Handler
+	cfg      *config.Manager
+	db       *sql.DB
+	d        *db.Dialect
+	auth     *auth.Manager
+	log      *slog.Logger
+	audit    *auditor
+	static   http.Handler
+	store    *store.Store
+	notifier *notifier.Notifier
+	now      func() time.Time
 }
 
 // New validates the options and builds the control-plane server.
@@ -66,13 +81,25 @@ func New(opts Options) (*Server, error) {
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:   opts.Config,
-		db:    opts.DB,
-		d:     opts.Dialect,
-		auth:  opts.Auth,
-		log:   logger,
-		audit: &auditor{db: opts.DB, d: opts.Dialect},
+		cfg:  opts.Config,
+		db:   opts.DB,
+		d:    opts.Dialect,
+		auth: opts.Auth,
+		log:  logger,
 	}
+	s.store = opts.Store
+	if s.store == nil {
+		s.store = store.New(opts.DB, opts.Dialect)
+	}
+	s.notifier = opts.Notifier
+	if s.notifier == nil {
+		s.notifier = notifier.New(func() config.NotifierConfig { return s.cfg.Current().Notifier }, nil, logger)
+	}
+	s.now = opts.Now
+	if s.now == nil {
+		s.now = biztime.Now
+	}
+	s.audit = &auditor{db: opts.DB, d: opts.Dialect, store: s.store}
 	if opts.StaticFS != nil {
 		s.static = newStaticFSHandler(opts.StaticFS, logger)
 	} else {
@@ -118,6 +145,36 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/profile/import", s.adminWrite(s.handleProfileImport))
 	mux.Handle("POST /api/global-user/save", s.adminWrite(s.handleGlobalUserSave))
 	mux.Handle("POST /api/global-user/delete", s.adminWrite(s.handleGlobalUserDelete))
+
+	// Wave 3: quota pools, points, scheduling, notifications and quota
+	// requests. Reads are authenticated; writes also require CSRF.
+	mux.Handle("GET /api/quota-pools", s.adminRead(s.handleQuotaPools))
+	mux.Handle("GET /api/point-budgets", s.adminRead(s.handlePointBudgets))
+	mux.Handle("GET /api/point-grants", s.adminRead(s.handlePointGrants))
+	mux.Handle("GET /api/schedule", s.adminRead(s.handleScheduleGet))
+	mux.Handle("GET /api/notifier", s.adminRead(s.handleNotifierGet))
+	mux.Handle("GET /api/quota-requests", s.adminRead(s.handleQuotaRequests))
+
+	mux.Handle("POST /api/quota-pool/save", s.adminWrite(s.handleQuotaPoolSave))
+	mux.Handle("POST /api/quota-pool/create", s.adminWrite(s.handleQuotaPoolCreate))
+	mux.Handle("POST /api/quota-pool/delete", s.adminWrite(s.handleQuotaPoolDelete))
+	mux.Handle("POST /api/quota/daily-op", s.adminWrite(s.handleQuotaDailyOp))
+	mux.Handle("POST /api/point-budget/save", s.adminWrite(s.handlePointBudgetSave))
+	mux.Handle("POST /api/point-budget/bulk", s.adminWrite(s.handlePointBudgetBulk))
+	mux.Handle("POST /api/point-budget/settings", s.adminWrite(s.handlePointBudgetSettings))
+	mux.Handle("POST /api/profile-point-limits/save", s.adminWrite(s.handleProfilePointLimitsSave))
+	mux.Handle("POST /api/point-budget/grant", s.adminWrite(s.handlePointBudgetGrant))
+	mux.Handle("POST /api/point-budget/grant/revoke", s.adminWrite(s.handlePointBudgetGrantRevoke))
+	mux.Handle("POST /api/point-budget/reset", s.adminWrite(s.handlePointBudgetReset))
+	mux.Handle("POST /api/schedule/groups", s.adminWrite(s.handleScheduleGroupsSet))
+	mux.Handle("POST /api/schedule/groups-delete", s.adminWrite(s.handleScheduleGroupDelete))
+	mux.Handle("POST /api/schedule/groups-rename", s.adminWrite(s.handleScheduleGroupRename))
+	mux.Handle("POST /api/schedule/rules", s.adminWrite(s.handleScheduleRulesSet))
+	mux.Handle("POST /api/schedule/override", s.adminWrite(s.handleScheduleOverrideSet))
+	mux.Handle("POST /api/notifier/save", s.adminWrite(s.handleNotifierSave))
+	mux.Handle("POST /api/notifier/test", s.adminWrite(s.handleNotifierTest))
+	mux.Handle("POST /api/quota-request/update", s.adminWrite(s.handleQuotaRequestUpdate))
+	mux.Handle("POST /api/quota-request/grant", s.adminWrite(s.handleQuotaRequestGrant))
 
 	// Browser routes: SPA files and history fallback.
 	mux.Handle("/", s.static)
@@ -189,17 +246,7 @@ func (s *Server) actor(r *http.Request) string {
 // auditEvent records an administrative action. Audit failures never fail the
 // request they describe; they are logged and dropped.
 func (s *Server) auditEvent(r *http.Request, action, target, detail string) {
-	entry := auditEntry{
-		Actor:    s.actor(r),
-		Action:   action,
-		Target:   target,
-		Detail:   detail,
-		IP:       auth.ClientIP(r, s.cfg.Current().Server.TrustProxyHeaders),
-		Category: "admin",
-	}
-	if err := s.audit.insert(r.Context(), entry); err != nil {
-		s.log.Warn("audit insert failed", "action", action, "err", err)
-	}
+	s.auditCategory(r, "admin", action, target, detail)
 }
 
 // writeJSON writes a JSON response body.

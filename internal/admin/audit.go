@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cc-team-go/internal/db"
+	"cc-team-go/internal/store"
 )
 
 // auditCategories are the accepted category filters for the audit log.
@@ -30,8 +31,9 @@ type auditEntry struct {
 }
 
 type auditor struct {
-	db *sql.DB
-	d  *db.Dialect
+	db    *sql.DB
+	d     *db.Dialect
+	store *store.Store
 }
 
 // insert appends one audit row. Audit writes are best-effort: callers log and
@@ -42,6 +44,17 @@ func (a *auditor) insert(ctx context.Context, e auditEntry) error {
 	}
 	if e.Category == "" {
 		e.Category = "admin"
+	}
+	if a.store != nil {
+		return a.store.InsertAudit(ctx, store.AuditEntry{
+			Time:     time.Now().UTC().Format(time.RFC3339),
+			Actor:    e.Actor,
+			Action:   e.Action,
+			Target:   e.Target,
+			Detail:   e.Detail,
+			IP:       e.IP,
+			Category: e.Category,
+		})
 	}
 	query := `INSERT INTO audit_log (time, actor, action, target, detail, ip, category)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`

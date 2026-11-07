@@ -15,7 +15,9 @@ import (
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
+	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/platform"
+	"cc-team-go/internal/store"
 	"cc-team-go/migrations"
 )
 
@@ -49,12 +51,17 @@ func main() {
 		fatal("bootstrap auth: %v", err)
 	}
 
+	st := store.New(sqlDB, dialect)
+	notifierSvc := notifier.New(func() config.NotifierConfig { return cfgMgr.Current().Notifier }, nil, logger)
+
 	srv, err := admin.New(admin.Options{
-		Config:  cfgMgr,
-		DB:      sqlDB,
-		Dialect: dialect,
-		Auth:    authMgr,
-		Logger:  logger,
+		Config:   cfgMgr,
+		DB:       sqlDB,
+		Dialect:  dialect,
+		Auth:     authMgr,
+		Logger:   logger,
+		Store:    st,
+		Notifier: notifierSvc,
 	})
 	if err != nil {
 		fatal("build admin server: %v", err)

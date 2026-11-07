@@ -97,7 +97,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 
 	authMgr := auth.NewManager(sqlDB, dialect, cfgMgr)
-	fixed := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
+	fixed := time.Date(2026, 11, 6, 2, 0, 0, 0, time.UTC)
 	authMgr.SetClock(func() time.Time { return fixed })
 	if err := authMgr.Bootstrap(context.Background()); err != nil {
 		t.Fatalf("bootstrap auth: %v", err)
@@ -120,6 +120,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Dialect:   dialect,
 		Auth:      authMgr,
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:       func() time.Time { return fixed },
 		StaticDir: staticDir,
 	})
 	if err != nil {
