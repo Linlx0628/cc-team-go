@@ -115,8 +115,22 @@
 补充：`/metrics` 暴露 `cc_team_http_request_bytes_total` / `cc_team_http_response_bytes_total`，可直接对比上线前后出网；
 静态资源 7 天 immutable + 内容哈希，`/assets/*` 二次访问 0 字节；SSE 逐事件 Flush 不攒批。
 
+## 可复现压测：客户端响应压缩收益（`scripts/bandwidth-test.sh`）
+
+脚本自动起 mock 上游（约 60KB 中文正文）+ 两个本地实例（`proxy.responseGzip` 开/关），各打 30 请求、并发 6，从 `/metrics` 累计出网字节与 `cc-load` 统计对比：
+
+| 指标 | gzip 开 | gzip 关 | 差异 |
+| --- | --- | --- | --- |
+| 出网字节（30 请求） | **6,805 B** | 1,084,652 B | **-99.4%** |
+| 解码后字节 | 1,080,865 B | 1,080,865 B | 一致 |
+| 吞吐（本地 loopback） | 698.7 rps | 770.1 rps | -9.3%（压缩 CPU 成本） |
+
+结论：下行文本/JSON 是出网占用的绝对大头，开启响应压缩收益接近两个数量级；CPU 代价在本地 loopback 上约 9%，真实跨公网场景网络收益远大于该损耗。
+
+复现：`make bandwidth`（等价 `./scripts/bandwidth-test.sh -n 30 -c 6`）。SSE 场景为大代码/长文本时收益更高，但每条事件都会 Flush，吞吐受客户端消费速度约束。
+
 ## 传输层与部署建议
 
 - 上游连接池已设 `ForceAttemptHTTP2=true`、`MaxIdleConns=200`、`MaxIdleConnsPerHost=50`、`DisableCompression=true`（我们自己协商，避免双重解压）；高并发部署时可把 `MaxIdleConnsPerHost` 调到 100。
 - 网关→客户端：同域部署，静态资源走 7 天 immutable，API 走 ETag/304 + gzip；SSE 按事件 Flush，避免攒批。
-- 反向代理/LB：开 HTTP/2（h2）与 keepalive，关闭对 `text/event-stream` 的缓冲（`proxy_buffering off`），对 JSON API 保留 gzip（但不要重复压缩 SSE）。
+- 反向代理/LB：开 HTTP/2（h2）与 keepalive，关闭对 `text/event-stream` 的缓冲（`proxy_buffering off`）；代理层关闭自己的 gzip/ETag，交给应用统一处理（避免二次压缩与 ETag 失效）。示例见 `deploy/proxy/nginx-http2.conf`、`deploy/proxy/haproxy.cfg`、`deploy/proxy/README.md`（多实例无 sticky、Redis/Postgres/S3 共享状态、`/readyz` 健康检查）。

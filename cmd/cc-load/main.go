@@ -21,6 +21,7 @@ import (
 
 type result struct {
 	latency time.Duration
+	bytes   int64
 	err     error
 }
 
@@ -34,6 +35,7 @@ func main() {
 	stream := flag.Bool("stream", false, "use streaming (SSE)")
 	maxTokens := flag.Int("max-tokens", 16, "max tokens per response")
 	timeout := flag.Duration("timeout", 120*time.Second, "per-request timeout")
+	noGzip := flag.Bool("no-gzip", false, "disable transparent gzip (send no Accept-Encoding) for bandwidth comparison")
 	flag.Parse()
 	if *key == "" {
 		fmt.Fprintln(os.Stderr, "missing -key")
@@ -55,7 +57,10 @@ func main() {
 		`{"model":%q,"max_tokens":%d,"stream":%t,"messages":[{"role":"user","content":"ping"}]}`,
 		*model, *maxTokens, *stream))
 
-	client := &http.Client{Timeout: *timeout}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DisableCompression = *noGzip
+	transport.ForceAttemptHTTP2 = true
+	client := &http.Client{Timeout: *timeout, Transport: transport}
 	results := make([]result, *requests)
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -78,12 +83,12 @@ func main() {
 					results[idx] = result{latency: time.Since(t0), err: err}
 					continue
 				}
-				_, _ = io.Copy(io.Discard, resp.Body)
+				n, _ := io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
 				if resp.StatusCode >= 400 {
 					err = fmt.Errorf("status %d", resp.StatusCode)
 				}
-				results[idx] = result{latency: time.Since(t0), err: err}
+				results[idx] = result{latency: time.Since(t0), bytes: n, err: err}
 			}
 		}()
 	}
@@ -96,12 +101,14 @@ func main() {
 
 	latencies := make([]time.Duration, 0, len(results))
 	var failures int
+	var bodyBytes int64
 	for _, r := range results {
 		if r.err != nil {
 			failures++
 			continue
 		}
 		latencies = append(latencies, r.latency)
+		bodyBytes += r.bytes
 	}
 	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
 	p := func(q float64) time.Duration {
@@ -115,6 +122,12 @@ func main() {
 	fmt.Printf("requests=%d concurrency=%d failures=%d elapsed=%s throughput=%.1f rps\n",
 		*requests, *concurrency, failures, elapsed.Round(time.Millisecond),
 		float64(len(latencies))/elapsed.Seconds())
+	fmt.Printf("body_bytes_total=%d body_bytes_avg=%.0f\n", bodyBytes, func() float64 {
+		if len(latencies) == 0 {
+			return 0
+		}
+		return float64(bodyBytes) / float64(len(latencies))
+	}())
 	fmt.Printf("latency p50=%s p90=%s p95=%s p99=%s max=%s\n",
 		p(0.50).Round(time.Millisecond), p(0.90).Round(time.Millisecond),
 		p(0.95).Round(time.Millisecond), p(0.99).Round(time.Millisecond),

@@ -14,6 +14,9 @@ all: build
 bootstrap:
 	$(GO) mod download
 
+bandwidth: build
+	./scripts/bandwidth-test.sh -n 30 -c 6
+
 build:
 	mkdir -p $(BIN_DIR)
 	$(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN_DIR)/cc-team ./cmd/cc-team
