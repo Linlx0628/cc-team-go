@@ -21,10 +21,10 @@ import (
 var statsSectionKeys = map[string][]string{
 	"overview":             {"users", "daily", "models", "hourly", "dailyModels", "dailyClients", "hourlyModels", "profileDaily", "profiles", "profileView", "protocolView", "upstream", "egress"},
 	"profile-daily-models": {"profiles", "profileDailyModels"},
-	"users":                {"users", "daily", "profiles", "userQuotaMatrix", "userQuotas", "userQuotaEff", "profileQuota", "profileView", "protocolView"},
+	"users":                {"users", "daily", "profileDaily", "profiles", "userQuotaMatrix", "userQuotas", "userQuotaEff", "profileQuota", "profileView", "protocolView"},
 	"clients":              {"users", "dailyClients", "profileView", "protocolView"},
 	"detail":               {"users", "daily", "profileView", "protocolView"},
-	"profiles":             {"profiles", "profileSummaries", "profileView", "protocolView"},
+	"profiles":             {"profiles", "profileSummaries", "profileDaily", "profileView", "protocolView"},
 	"rates":                {"profiles", "modelRateBoard", "profileView", "protocolView"},
 	"errors":               {"errors", "profileView", "protocolView"},
 }
