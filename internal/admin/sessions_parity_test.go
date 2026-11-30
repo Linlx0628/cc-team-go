@@ -316,3 +316,53 @@ func TestSessionsParityDegradesWithoutToolEvents(t *testing.T) {
 		t.Fatalf("summary.fail_rate = %v, want null", summary["fail_rate"])
 	}
 }
+
+// 旧版 isAutomationKey 优先认设置页当前配置的评审 Key（server.mjs:4909），
+// 换了 Key 立刻生效；这里确认 Go 侧不再只认前缀与客户端。
+func TestSessionsParityAutomationUsesConfiguredReviewKey(t *testing.T) {
+	env, m := newMiscEnv(t)
+	seedParityFixture(t, env)
+
+	const scannerKey = "jx-scanner-0000000000"
+	if err := env.cfg.Update(t.Context(), func(c *config.Config) error {
+		c.Users[scannerKey] = &config.User{Username: "Scanner"}
+		c.CodeReview.ProviderKey = scannerKey
+		return nil
+	}); err != nil {
+		t.Fatalf("configure review key: %v", err)
+	}
+	// 普通客户端、普通 key，只因是配置里的评审 Key 而算自动化。
+	miscSeedSession(t, env, "glm", scannerKey, "review-1", "2026-11-06", "claude-cli",
+		"2026-11-06T05:00:00.000Z", "2026-11-06T06:00:00.000Z", 200, 20, 3, 0, 0)
+
+	resp, raw := m.get("/api/sessions?range=7d")
+	mustStatus(t, resp, http.StatusOK)
+	body := decodeMap(t, raw)
+
+	summary := body["summary"].(map[string]any)
+	if got := num(t, summary, "sessions"); got != 4 {
+		t.Fatalf("summary.sessions = %v", got)
+	}
+	if got := num(t, summary, "automation_sessions"); got != 3 {
+		t.Fatalf("summary.automation_sessions = %v, want 3 (s2/s3/配置评审 Key)", got)
+	}
+	if got := num(t, summary, "human_sessions"); got != 1 {
+		t.Fatalf("summary.human_sessions = %v", got)
+	}
+
+	sessions := body["sessions"].([]any)
+	found := false
+	for _, item := range sessions {
+		row := item.(map[string]any)
+		if row["session"] != "review-1" {
+			continue
+		}
+		found = true
+		if row["automation"] != true {
+			t.Fatalf("review-1 automation = %v, want true", row["automation"])
+		}
+	}
+	if !found {
+		t.Fatalf("review-1 不在 sessions 里：%v", sessions)
+	}
+}

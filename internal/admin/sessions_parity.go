@@ -281,7 +281,12 @@ func perTurnPtr(newInput, input, requests int64) *float64 {
 	return &v
 }
 
-func isAutoSession(a *sessionAgg) bool {
+// isAutoSession 判定自动化账号：设置页当前配置的评审 Key 最优先（换了 Key
+// 立刻生效），再退回 jx-review- 前缀与客户端信号（历史行可能只有其中一种）。
+func isAutoSession(cfg *config.Config, a *sessionAgg) bool {
+	if key := strings.TrimSpace(cfg.CodeReview.ProviderKey); key != "" && a.userKey == key {
+		return true
+	}
 	if strings.HasPrefix(a.userKey, automationKeyPrefix) {
 		return true
 	}
@@ -309,13 +314,14 @@ type sessionView struct {
 	grades   sessGrades
 	grade    any
 	label    any
+	auto     bool
 	advice   []string
 	duration *int64
 	avgGap   *float64
 }
 
-func decorateSession(a *sessionAgg) sessionView {
-	v := sessionView{agg: a}
+func decorateSession(cfg *config.Config, a *sessionAgg) sessionView {
+	v := sessionView{agg: a, auto: isAutoSession(cfg, a)}
 	newInput := a.input // input 不含缓存读，等价旧版 denomI
 	v.cache = ratioPtr(a.cacheRead, a.cacheRead+newInput)
 	v.newInput = perTurnPtr(newInput, a.input, a.requests)
@@ -386,7 +392,7 @@ func (v sessionView) json() map[string]any {
 		"user_name":          nil,
 		"project":            project,
 		"client":             client,
-		"automation":         isAutoSession(a),
+		"automation":         v.auto,
 		"crossProjects":      cross,
 		"cross_projects":     cross,
 		"firstSeen":          a.firstSeen,
@@ -464,6 +470,9 @@ type userAgg struct {
 
 func (u *userAgg) add(v sessionView) {
 	a := v.agg
+	if v.auto {
+		u.automationSessions++
+	}
 	u.sessions++
 	u.requests += a.requests
 	u.input += a.input
@@ -476,9 +485,6 @@ func (u *userAgg) add(v sessionView) {
 	u.errors += a.errors
 	if a.requests > 0 && a.requests <= fragmentMax {
 		u.fragments++
-	}
-	if isAutoSession(a) {
-		u.automationSessions++
 	}
 	if a.firstSeen != "" && (u.firstSeen == "" || a.firstSeen < u.firstSeen) {
 		u.firstSeen = a.firstSeen
@@ -560,11 +566,11 @@ func summarizeSessions(views []sessionView, userCount int) map[string]any {
 		errors += a.errors
 		if a.requests > 0 && a.requests <= fragmentMax {
 			fragments++
-			if isAutoSession(a) {
+			if views[i].auto {
 				autoFragments++
 			}
 		}
-		if isAutoSession(a) {
+		if views[i].auto {
 			autoSessions++
 			autoRequests += a.requests
 		}
@@ -716,7 +722,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		if p, ok := projects[key]; ok {
 			a.project, a.hasProject = p, true
 		}
-		views = append(views, decorateSession(a))
+		views = append(views, decorateSession(cfg, a))
 	}
 	sort.SliceStable(views, func(i, j int) bool {
 		if views[i].agg.lastSeen != views[j].agg.lastSeen {
