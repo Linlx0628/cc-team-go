@@ -14,6 +14,7 @@ import (
 
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/biztime"
+	"cc-team-go/internal/blob"
 	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
@@ -42,6 +43,9 @@ type Options struct {
 	Notifier *notifier.Notifier
 	// Now overrides the clock (tests); defaults to biztime.Now.
 	Now func() time.Time
+	// Blob optionally stores generated artifacts (export reports) in object
+	// storage instead of the local export directory. Nil keeps local files.
+	Blob blob.Store
 	// Concurrency 提供秒级并发内存环（null 时 /api/concurrency 秒级桶不可用）。
 	Concurrency *concurrency.Tracker
 	// Logger receives operational logs (audit failures, static issues).
@@ -82,6 +86,7 @@ type Server struct {
 	concur   *concurrency.Tracker
 	review   *reviewRoutes
 	titles   *sessionTitles
+	blob     blob.Store
 	runtime  RuntimeStatus
 }
 
@@ -124,6 +129,7 @@ func New(opts Options) (*Server, error) {
 	s.audit = &auditor{db: opts.DB, d: opts.Dialect, store: s.store}
 	s.review = newReviewRoutes(s, opts.Review)
 	s.titles = newSessionTitles(logger)
+	s.blob = opts.Blob
 	s.runtime = opts.Runtime
 	if opts.StaticFS != nil {
 		s.static = newStaticFSHandler(opts.StaticFS, logger)

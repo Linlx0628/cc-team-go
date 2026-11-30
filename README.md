@@ -145,7 +145,7 @@ image_bridge_cache 缓存 + 失败降级）/gzip 降级/并发采样）、记账
 方案与调度、额度池、上游额度查询（21 平台，10 个已实现查询）、通知（6 渠道）、代码评审
 （持久队列 + 独立 worker + 管理/成员端点/webhook/通知）、成员自助 API、MCP、接入脚本、
 产出质量分析（工具事件采集→指标/项目归因/告警/成本/HTML 报告）、报表导出（HTML/XLSX/CSV +
-export_jobs）、方案单模型消耗归因（`/api/plan-model-analysis`）、数据管理（导入预览/应用/清空/导出/
+export_jobs，产物可落对象存储 fs/S3/MinIO）、方案单模型消耗归因（`/api/plan-model-analysis`）、数据管理（导入预览/应用/清空/导出/
 统计清理/运维动作）、排行榜 7 维（质量/行数/效率已接 production 指标）、
 会话/半小时/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
 metrics/readyz、访问日志采样（`log.requestSampleRate`）、会话标题增强（本机 Claude/Codex 会话文件，可选）、golden fixtures 回放（14 例）、

@@ -219,7 +219,7 @@ sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 要横向扩展 `gateway`/`admin`，必须同时满足：
 
 1. `state.driver: redis`（限流、并发计数、粘性会话、熔断、选主都放 Redis）。
-2. `blob.driver: s3`（评审工作区、导出产物等共享文件进对象存储）。
+2. `blob.driver: s3`（导出报表产物等生成文件进对象存储；评审工作区仍要求 worker 本地卷/任务亲和）。
 3. 负载均衡**不要求 sticky**（管理会话是服务端 Cookie，不依赖连接粘性）。
 
 反向代理要点（nginx）：

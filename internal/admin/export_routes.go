@@ -2,6 +2,7 @@ package admin
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ func (s *Server) exportManager() (*export.Manager, error) {
 		DB:       s.db,
 		Dialect:  s.d,
 		Dir:      dir,
+		Blob:     s.blob,
 		Now:      s.now,
 		Profiles: s.exportProfiles,
 		Logf: func(format string, args ...any) {
@@ -179,6 +181,33 @@ func (s *Server) handlePlanExportFile(w http.ResponseWriter, r *http.Request) {
 	}
 	query := r.URL.Query()
 	path := ""
+	if manager.HasBlob() {
+		kind := strings.TrimSpace(query.Get("kind"))
+		if kind == "" {
+			kind = "html"
+		}
+		id := strings.TrimSpace(query.Get("job"))
+		if id == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "job is required when object storage is enabled")
+			return
+		}
+		rc, size, name, ctype, openErr := manager.OpenJobFile(r.Context(), id, kind)
+		if openErr != nil {
+			writeError(w, http.StatusNotFound, "not_found", "文件不存在或已被删除")
+			return
+		}
+		defer rc.Close()
+		disposition := "attachment"
+		if kind == "html" && strings.EqualFold(query.Get("disposition"), "inline") {
+			disposition = "inline"
+		}
+		w.Header().Set("Content-Type", ctype)
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+		w.Header().Set("Content-Disposition", fmt.Sprintf("%s; filename=%q", disposition, name))
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.Copy(w, rc)
+		return
+	}
 	if id := strings.TrimSpace(query.Get("job")); id != "" {
 		kind := strings.TrimSpace(query.Get("kind"))
 		if kind == "" {

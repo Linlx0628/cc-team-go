@@ -2,12 +2,14 @@ package export
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"cc-team-go/internal/blob"
 	"cc-team-go/internal/config"
 )
 
@@ -149,5 +151,56 @@ func TestManagerRecoverStaleJobs(t *testing.T) {
 	}
 	if job.Status != "failed" || !strings.Contains(job.Error, "服务重启") {
 		t.Fatalf("recovered job = %+v", job)
+	}
+}
+
+func TestManagerBlobModeStoresArtifacts(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, dialect := newExportTestDB(t)
+	seedPlanUsage(t, sqlDB, dialect)
+	mem := blob.NewMemory()
+	dir := t.TempDir()
+	m, err := NewManager(ManagerOptions{
+		DB: sqlDB, Dialect: dialect, Dir: dir, Blob: mem,
+		Now: func() time.Time { return fixedNow },
+		Profiles: func() []ProfileInfo {
+			return []ProfileInfo{{Name: "GLM", Suffix: "glm", Protocol: string(config.ProtocolAnthropic), Upstream: "https://api.example.com/v1"}}
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	if !m.HasBlob() {
+		t.Fatal("HasBlob should be true")
+	}
+	job, err := m.StartJob(ctx, StartParams{Profile: "glm", Period: "month", Value: "2026-10", CreatedBy: "admin"})
+	if err != nil || job == nil || job.Status != "done" {
+		t.Fatalf("StartJob job=%+v err=%v", job, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".html") || strings.HasSuffix(e.Name(), ".xlsx") || strings.HasSuffix(e.Name(), ".csv") {
+			t.Fatalf("artifact %s should not be written to local dir in blob mode", e.Name())
+		}
+	}
+	for _, kind := range []string{"html", "xlsx", "csv"} {
+		rc, size, name, ctype, err := m.OpenJobFile(ctx, job.ID, kind)
+		if err != nil {
+			t.Fatalf("OpenJobFile(%s): %v", kind, err)
+		}
+		body, _ := io.ReadAll(rc)
+		rc.Close()
+		if size != int64(len(body)) || size == 0 {
+			t.Fatalf("%s size=%d body=%d", kind, size, len(body))
+		}
+		if !strings.HasSuffix(name, "."+kind) || ctype == "" {
+			t.Fatalf("%s name=%q ctype=%q", kind, name, ctype)
+		}
+		if kind == "csv" && !strings.Contains(string(body), ",") {
+			t.Fatalf("csv body looks wrong: %q", string(body[:min(len(body), 40)]))
+		}
+	}
+	if _, _, _, _, err := m.OpenJobFile(ctx, job.ID, "pdf"); err == nil {
+		t.Fatal("unknown kind should fail")
 	}
 }

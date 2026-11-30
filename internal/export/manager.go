@@ -1,12 +1,15 @@
 package export
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"cc-team-go/internal/biztime"
+	"cc-team-go/internal/blob"
 	"cc-team-go/internal/db"
 )
 
@@ -63,6 +67,7 @@ type ManagerOptions struct {
 	DB       *sql.DB
 	Dialect  *db.Dialect
 	Dir      string
+	Blob     blob.Store // 非空时产物写对象存储（fs/s3/memory），否则写本地目录
 	Now      func() time.Time
 	Profiles func() []ProfileInfo
 	Logf     func(format string, args ...any)
@@ -76,6 +81,7 @@ type Manager struct {
 	now      func() time.Time
 	profiles func() []ProfileInfo
 	logf     func(format string, args ...any)
+	blob     blob.Store
 	mu       sync.Mutex
 }
 
@@ -91,7 +97,7 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("export: create directory: %w", err)
 	}
-	m := &Manager{db: opts.DB, d: opts.Dialect, dir: dir, now: opts.Now, profiles: opts.Profiles, logf: opts.Logf}
+	m := &Manager{db: opts.DB, d: opts.Dialect, dir: dir, now: opts.Now, profiles: opts.Profiles, logf: opts.Logf, blob: opts.Blob}
 	if m.now == nil {
 		m.now = biztime.Now
 	}
@@ -175,7 +181,7 @@ func (m *Manager) StartJob(ctx context.Context, p StartParams) (*Job, error) {
 		To:          job.To,
 	})
 	if err == nil {
-		job.Files, err = m.writeFiles(report, job.Suffix)
+		job.Files, err = m.writeFiles(job.ID, report, job.Suffix)
 	}
 	if err != nil {
 		job.Status = "failed"
@@ -190,7 +196,7 @@ func (m *Manager) StartJob(ctx context.Context, p StartParams) (*Job, error) {
 }
 
 // writeFiles renders and stores the three artifacts, returning their metadata.
-func (m *Manager) writeFiles(r *Report, suffix string) ([]JobFile, error) {
+func (m *Manager) writeFiles(jobID string, r *Report, suffix string) ([]JobFile, error) {
 	base := "plan-" + r.ProfileName + "-" + sanitizeExportToken(suffix) + "-" + r.Period + "-" + r.From + "_" + r.To
 	htmlBody := r.HTML()
 	xlsxBody, err := r.XLSX()
@@ -207,14 +213,54 @@ func (m *Manager) writeFiles(r *Report, suffix string) ([]JobFile, error) {
 		{Kind: "csv", Name: base + ".csv"},
 	}
 	bodies := [][]byte{[]byte(htmlBody), xlsxBody, csvBody}
+	contentTypes := map[string]string{
+		"html": "text/html; charset=utf-8",
+		"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"csv":  "text/csv; charset=utf-8",
+	}
 	for i := range files {
-		path := filepath.Join(m.dir, files[i].Name)
-		if err := os.WriteFile(path, bodies[i], 0o644); err != nil {
-			return nil, fmt.Errorf("write export file: %w", err)
+		if m.blob != nil {
+			key := blobKey(jobID, files[i].Kind)
+			if _, err := m.blob.Put(context.Background(), key, bytes.NewReader(bodies[i]), contentTypes[files[i].Kind]); err != nil {
+				return nil, fmt.Errorf("put export blob: %w", err)
+			}
+		} else {
+			path := filepath.Join(m.dir, files[i].Name)
+			if err := os.WriteFile(path, bodies[i], 0o644); err != nil {
+				return nil, fmt.Errorf("write export file: %w", err)
+			}
 		}
 		files[i].Size = int64(len(bodies[i]))
 	}
 	return files, nil
+}
+
+// HasBlob reports whether artifacts live in object storage.
+func (m *Manager) HasBlob() bool { return m.blob != nil }
+
+func blobKey(jobID, kind string) string { return "exports/" + jobID + "-" + kind }
+
+// OpenJobFile streams an artifact from object storage (blob mode only).
+func (m *Manager) OpenJobFile(ctx context.Context, id, kind string) (io.ReadCloser, int64, string, string, error) {
+	if m.blob == nil {
+		return nil, 0, "", "", fmt.Errorf("export: blob storage is not configured")
+	}
+	if kind != "html" && kind != "xlsx" && kind != "csv" {
+		return nil, 0, "", "", fmt.Errorf("未知导出格式:%s", kind)
+	}
+	job, err := m.GetJob(ctx, id)
+	if err != nil {
+		return nil, 0, "", "", err
+	}
+	rc, info, err := m.blob.Get(ctx, blobKey(job.ID, kind))
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return nil, 0, "", "", fmt.Errorf("文件不存在或已被删除")
+		}
+		return nil, 0, "", "", err
+	}
+	base := "plan-" + job.ProfileName + "-" + sanitizeExportToken(job.Suffix) + "-" + job.Period + "-" + job.From + "_" + job.To
+	return rc, info.Size, base + "." + kind, info.ContentType, nil
 }
 
 // insertJob records a new job row.

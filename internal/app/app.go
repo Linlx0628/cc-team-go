@@ -20,6 +20,7 @@ import (
 
 	"cc-team-go/internal/admin"
 	"cc-team-go/internal/auth"
+	"cc-team-go/internal/blob"
 	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
@@ -54,6 +55,7 @@ type Options struct {
 // requested; callers should not mutate them.
 type App struct {
 	Config  *config.Manager
+	Blob    blob.Store
 	DB      *sql.DB
 	Dialect *db.Dialect
 	Store   *store.Store
@@ -127,6 +129,11 @@ func Boot(configPath string, opts Options) (*App, error) {
 	}
 
 	a.Notify = notifier.New(func() config.NotifierConfig { return mgr.Current().Notifier }, st, log)
+	if store, err := blob.New(mgr.Current()); err == nil {
+		a.Blob = store
+	} else {
+		log.Warn("blob storage disabled", "err", err)
+	}
 	a.Quota = upstreamquota.New(upstreamquota.Deps{
 		HTTPClient: &http.Client{},
 		Config:     func() *config.Config { return mgr.Current() },
@@ -184,6 +191,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Config:      mgr,
 			DB:          sqlDB,
 			Dialect:     dialect,
+			Blob:        a.Blob,
 			Auth:        a.Auth,
 			Logger:      log,
 			Review:      a.Review,
@@ -438,6 +446,9 @@ func (a *App) Close() {
 	}
 	if a.State != nil {
 		_ = a.State.Close()
+	}
+	if a.Blob != nil {
+		_ = a.Blob.Close()
 	}
 	if a.DB != nil {
 		_ = a.DB.Close()
