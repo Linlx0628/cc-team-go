@@ -170,6 +170,9 @@ func Boot(configPath string, opts Options) (*App, error) {
 		return nil, errors.New("build gateway: " + err.Error())
 	}
 	a.Gateway = gw
+	// Warm the upstream request-gzip probes in the background so the first
+	// real user request already knows whether compression is safe.
+	gw.WarmUpstreamGzipProbes()
 
 	port := listenPort(cfg.Server.Listen)
 	rev, err := review.New(review.Options{

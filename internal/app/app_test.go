@@ -27,6 +27,7 @@ func newTestConfig(t *testing.T, upstream string) string {
 	cfg.Database.AutoMigrate = &truth
 	cfg.Admin.PasswordHash = ""
 	cfg.Admin.SessionTTLHours = 24
+	cfg.Proxy.UpstreamRequestGzip = "off" // tests don't exercise request gzip
 	cfg.Profiles = map[string]*config.Profile{
 		"glm": {
 			Suffix:        "glm",

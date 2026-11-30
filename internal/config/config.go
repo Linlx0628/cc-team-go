@@ -185,6 +185,25 @@ type ProxyConfig struct {
 	// (non-streaming JSON and SSE). Enabled by default; the legacy Node
 	// gateway always sent identity, which inflated egress substantially.
 	ResponseGzip *bool `yaml:"responseGzip" json:"responseGzip"`
+	// UpstreamRequestGzip controls gzip compression of request bodies sent to
+	// upstreams: "auto" (default) probes first, "on" always compresses,
+	// "off" never compresses. Per-profile requestGzip wins over this value.
+	UpstreamRequestGzip string `yaml:"upstreamRequestGzip" json:"upstreamRequestGzip"`
+}
+
+// UpstreamGzipMode normalises UpstreamRequestGzip to auto/on/off.
+func (p *ProxyConfig) UpstreamGzipMode() string {
+	if p == nil {
+		return "auto"
+	}
+	switch strings.ToLower(strings.TrimSpace(p.UpstreamRequestGzip)) {
+	case "on":
+		return "on"
+	case "off":
+		return "off"
+	default:
+		return "auto"
+	}
 }
 
 // ResponseGzipEnabled reports whether proxy responses may be gzipped.
@@ -230,6 +249,10 @@ type Profile struct {
 	PointTags           []string             `yaml:"pointTags" json:"pointTags"`
 
 	ImageBridge ImageBridgeConfig `yaml:"imageBridge" json:"imageBridge"`
+
+	// RequestGzip overrides proxy.upstreamRequestGzip for this profile
+	// (auto/on/off). Empty inherits the global setting.
+	RequestGzip string `yaml:"requestGzip" json:"requestGzip"`
 }
 
 // PeakHour is a [start,end) window in Beijing time. start>end crosses midnight.

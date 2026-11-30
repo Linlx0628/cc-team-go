@@ -16,7 +16,7 @@
 | 流式空闲超时 | `proxy.streamIdleTimeout` | 120,000ms | ⚠️ **无 UI** | 流内多久没数据判死，0 = 关闭 |
 | 粘性会话 TTL | `proxy.stickySessionTtlSeconds` | 300s | ⚠️ **无 UI** | 0 = 关闭 |
 | 限流回退秒数 | `proxy.rateLimitFallbackSeconds` | 120 | ⚠️ **无 UI** | 上游 429 无恢复信息时的兜底窗口 |
-| 上游请求压缩 | 内置（默认关闭） | 关闭 | — | 实测 DeepSeek 等上游拒绝 gzip 请求体（400），默认不发压缩；详见[上游请求体压缩](#上游请求体压缩) |
+| 上游请求压缩 | `proxy.upstreamRequestGzip` / `profiles.*.requestGzip` | auto（探测） | — | 探测通过才压缩，失败自动回退明文；详见[上游请求体压缩](#上游请求体压缩) |
 | 上传预算次数（预留） | `proxy.uploadBudgetAttempts` | 8 | — | Go 版保留配置项，计数尚未接入（见[单请求上传预算](#单请求上传预算)） |
 | 上传预算倍数（预留） | `proxy.uploadBudgetBytesMult` | 4 | — | 同上 |
 | 客户端响应压缩 | `proxy.responseGzip` / `CC_PROXY_RESPONSE_GZIP` | 开启 | — | `/api/*`、SPA、`/v1/*` JSON 与 **SSE** 均按客户端 `Accept-Encoding` gzip；静态资源预压缩；GET JSON 带 ETag/304 |
@@ -81,9 +81,41 @@ Go 版**内置**，无需再依赖反向代理：
 
 ## 上游请求体压缩
 
-**实测结论：默认不启用。** 我们用最小请求直接探测了真实上游（DeepSeek Anthropic 端点）：明文 JSON 返回 200，同 body gzip + `Content-Encoding: gzip` 返回 **400** `Failed to parse the request body as JSON`。主流兼容 Anthropic 协议的网关普遍不解压请求体；旧版的「机会压缩 + 失败明文重发」会引入双请求与延迟抖动，收益不稳定，因此新版不启用，也不提供相关配置项。
+**为什么值得做**：Claude Code 每轮把全量上下文重放给上游，请求体是出网大头（几百 KB ~ 几 MB），gzip 通常能省 70%~85%。但上游是否接受 gzip 请求体**没有契约**，必须按方案探测：
 
-如未来某个自建/明确支持 gzip 请求体的上游需要开启，可在出站前按 host 白名单加：16KB 阈值、400 回退一次、按上游粘性禁用 6 小时；默认关闭。
+| 上游（实测） | gzip 请求体 | 明文 |
+|---|---|---|
+| 智谱 GLM `/api/anthropic` | **400** `{"detail":"There was an error parsing the body"}` | 200 |
+| DeepSeek Anthropic 兼容端点 | **400** `Failed to parse the request body as JSON` | 200 |
+
+**机制**（每方案独立，默认 `auto`）：
+
+1. 模式：`proxy.upstreamRequestGzip = auto|on|off`（默认 auto）；`profiles.<名称>.requestGzip` 可单方案覆盖。
+2. auto 且结论未知时，**当前请求一律明文**（不阻塞、不重试），后台异步发一个 gzip 压缩的 `max_tokens=1` 探测 ping（超时 8s，全局最多 4 个并发探测）：
+   - `200` 且响应体不是 error 结构 → `ok`，粘性 6 小时，之后请求压缩；
+   - `400/413/415/422` 且报文命中编码/解析失败指纹（含 `error parsing the body`）→ `no`，粘性 6 小时，期间明文；
+   - 其它（429/5xx/网络错误）→ `unknown`，10 分钟后重探，期间明文。
+3. 进程启动时后台预热所有 auto 方案的探测，首个真实请求通常已能拿到结论；每方案每 6 小时最多探测一次。
+4. 多实例部署：结论写共享 state（Redis），探测用 `SetNX` 租约，避免每个副本各探一次。
+5. **兜底（不依赖探测）**：任何请求只要用了 gzip，而上游返回 400/413/415/422，就在同一个客户端请求内透明改发明文重试一次，并把该方案粘性禁用 6 小时。即使探测判断错误、或上游行为变化，用户也不会看到 400。
+6. 性能：热路径只读进程内缓存（30 秒），命中约 67ns、0 分配；缓存过期才读一次共享 state，避免每请求打 Redis。
+7. `<4KB` 不压缩（收益盖不过 CPU/头开销）；入站请求已带 `Content-Encoding` 时原样透传。
+
+⚠️ 注意：
+- 探测是真实上游请求（max_tokens=1），但只读状态码、不记账、不计点数；按次计费的上游成本可忽略。
+- `on`（强制压缩）仍服从「已记录 no」的粘性禁用——安全优先。
+- 上游返回 4xx 时，网关的透明重试对客户端不可见；只有当明文重试仍失败时才把原始 4xx 透传。
+
+**实测开销**（本机基准，不涉及真实计费）：
+
+| 项 | 数值 |
+|---|---|
+| 压缩决策（auto，缓存命中） | 67 ns/op，0 alloc |
+| 压缩决策（强制 on） | 35 ns/op，0 alloc |
+| 64KB 请求体压缩 | 14.3 µs（≈4.5 GB/s），1 次分配、约 300 B |
+| 512KB 请求体压缩 | 107 µs，1 次分配、约 2.2 KB |
+| 池化前（同基准） | 64KB 55.6 µs / 815 KB；512KB 150 µs / 818 KB |
+| SSE 流式 gzip 从 level 6 改 BestSpeed | CPU 125.7 µs→94.0 µs（-25%），压缩比 31.48x→31.37x（-0.35%） |
 
 ## 单请求上传预算
 

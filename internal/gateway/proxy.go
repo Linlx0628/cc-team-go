@@ -319,7 +319,7 @@ func (g *Gateway) executeCandidate(w http.ResponseWriter, r *http.Request, cfg *
 	// for the profile for 6h.
 	plainBody := body
 	gzUsed := false
-	if !g.gzipDisabled(cand.Name()) {
+	if g.shouldCompressRequest(cand) {
 		if compressed, ok := gzipRequestBody(plainBody); ok {
 			body, gzUsed = compressed, true
 		}

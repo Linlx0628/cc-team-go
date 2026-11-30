@@ -114,6 +114,7 @@ func baseConfig() *config.Config {
 		RateLimitFallbackSeconds: 120,
 		StreamIdleTimeout:        5000,
 		StickySessionTTLSeconds:  300,
+		UpstreamRequestGzip:      "on",
 	}
 	cfg.Users = map[string]*config.User{
 		"jx-a": {Username: "Alice"},

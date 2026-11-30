@@ -171,3 +171,39 @@
 - SSE 经 nginx（`proxy_buffering off`）与 HTTP/2 仍逐事件透传：线缆 5,137B / 解码 69,166B / 402 事件 / `[DONE]`。
 - 双实例共享 Redis 限流：150 请求全局放行 60、429 90，说明 LB 无需 sticky；`/metrics` 可按实例观察字节与在途。
 - 控制面按 section 取数：`/api/stats?section=users|detail|profiles|rates|clients` 比全量小 1 个数量级（示例 208KB→1.9–11KB），配合 `If-None-Match` 304 可进一步降为 0 字节。
+
+## 上游请求体 gzip：探测门控与热路径开销（2026-11-30）
+
+### 背景
+
+Claude Code 每轮把全量上下文重放给上游，请求体是出口大头的另一侧（之前只优化了下行）。gzip 请求体通常能省 70%~85%，但**上游支持情况没有契约**：实测智谱 GLM 的 Anthropic 端点对 gzip body 返回 `400 {"detail":"There was an error parsing the body"}`，DeepSeek 也返回 `400 Failed to parse the request body as JSON`。此前 Go 版「≥4KB 机会压缩 + 错误指纹回退」的指纹没覆盖 FastAPI 这句报文，导致所有经过 GLM 的 Claude Code 请求持续 400（已由 `fix(gateway): 上游拒绝 gzip 请求体时透明回退明文并粘性关闭` 止血）。
+
+### 实现（等价旧版 Node 的探测门控，并做了热路径优化）
+
+- 模式：`proxy.upstreamRequestGzip = auto|on|off`（默认 auto）；`profiles.<名称>.requestGzip` 单方案覆盖。
+- auto 且结论未知：当前请求**明文**（不阻塞、不重试），后台异步发压缩的 `max_tokens=1` 探测 ping（8s 超时、最多 4 并发）：
+  - `200` 且非 error 结构 → `ok`，粘性 6h；
+  - `400/413/415/422` 命中编码/解析指纹（含 `error parsing the body`）→ `no`，粘性 6h；
+  - 其它 → `unknown`，10 分钟后重探。
+- 启动时后台预热全部 auto 方案探测（`WarmUpstreamGzipProbes`）；每方案 6h 最多一次探测。
+- 多实例：结论写共享 state，探测用 `SetNX` 租约；单实例自动退化为内存。
+- 兜底：任何用了 gzip 的请求遇到 400/413/415/422，同一客户端请求内透明明文重试 + 6h 粘性禁用（不依赖探测，防上游行为变化）。
+- 热路径：进程内缓存 30s，决策命中 ~67ns / 0 alloc；不再每请求读一次共享 state（Redis 部署时为每请求省一次往返）。
+
+### 基准（Go 1.27，Apple M 系列，不触真实上游）
+
+| 项 | 数值 |
+|---|---|
+| 决策（auto，缓存命中） | 67 ns/op，0 alloc |
+| 决策（强制 on） | 35 ns/op，0 alloc |
+| 64KB 请求体压缩（池化后） | 14.3 µs ≈ 4.5 GB/s，1 alloc / ~300 B |
+| 512KB 请求体压缩（池化后） | 107 µs，1 alloc / ~2.2 KB |
+| 池化前同基准 | 64KB 55.6 µs / 815 KB；512KB 150 µs / 818 KB |
+| SSE 流式 gzip level 6 → BestSpeed | CPU 125.7→94.0 µs（-25%），压缩比 31.48x→31.37x（-0.35%） |
+| 探测开销 | 每方案每 6h 一次、body 约 200B 压缩后、max_tokens=1；启动预热异步，不阻塞首个请求 |
+
+### 结论
+
+- 探测方案对请求延迟零影响：未知期明文、已知 ok 才压缩；最坏情况也只在上游拒绝时多一次内部重试（客户端无感）。
+- 池化后请求压缩的 GC 压力降了三个数量级（818KB → 2.2KB/次），大并发下可直接减少 GC 停顿。
+- SSE 下行 gzip 切 BestSpeed 是纯收益：压缩比几乎不变，CPU 降 25%。

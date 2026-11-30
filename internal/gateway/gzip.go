@@ -3,9 +3,9 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
-	"context"
 	"net/http"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -21,14 +21,34 @@ const (
 // Content-Encoding instead of the JSON payload.
 var encodingRejectionRe = regexp.MustCompile(`(?i)content-encoding|gzip|gunzip|decompress|invalid[_ ]?json|malformed|error parsing the body|parsing the body|无法解析|编码|解压`)
 
-func (g *Gateway) gzipDisabled(profile string) bool {
-	raw, ok := g.deps.State.Get(context.Background(), stKey("gzip", profile))
-	return ok && raw == "no"
+// compressProbeBody gzips the small probe payload unconditionally (the size
+// gate in gzipRequestBody would skip it).
+func compressProbeBody(body []byte) []byte {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return body
+	}
+	if _, err := zw.Write(body); err != nil {
+		return body
+	}
+	_ = zw.Close()
+	return buf.Bytes()
 }
 
-func (g *Gateway) markGzipDisabled(profile string) {
-	g.deps.State.Set(context.Background(), stKey("gzip", profile), "no", upstreamGzipDisableTTL)
-}
+// Pooled encoder state keeps per-request allocations to the compressed result
+// only. Claude Code replays the whole conversation every turn (hundreds of KB
+// to several MB), so allocating an ~800KB scratch buffer per request created
+// avoidable GC pressure at high concurrency.
+var (
+	reqGzipBufPool = sync.Pool{New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 64<<10))
+	}}
+	reqGzipWriterPool = sync.Pool{New: func() any {
+		w, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed)
+		return w
+	}}
+)
 
 // gzipRequestBody compresses a request body when it is large enough and the
 // result is actually smaller.
@@ -36,21 +56,23 @@ func gzipRequestBody(body []byte) ([]byte, bool) {
 	if len(body) < upstreamGzipMinBytes {
 		return body, false
 	}
-	var buf bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
-	if err != nil {
+	buf := reqGzipBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	zw := reqGzipWriterPool.Get().(*gzip.Writer)
+	zw.Reset(buf)
+	_, werr := zw.Write(body)
+	cerr := zw.Close()
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	// Keep pooled buffers bounded: a one-off multi-MB body must not pin memory.
+	if buf.Cap() <= 1<<20 {
+		reqGzipBufPool.Put(buf)
+	}
+	reqGzipWriterPool.Put(zw)
+	if werr != nil || cerr != nil || len(out) >= len(body) {
 		return body, false
 	}
-	if _, err := zw.Write(body); err != nil {
-		return body, false
-	}
-	if err := zw.Close(); err != nil {
-		return body, false
-	}
-	if buf.Len() >= len(body) {
-		return body, false
-	}
-	return buf.Bytes(), true
+	return out, true
 }
 
 // isGzipSuspectStatus reports statuses where a compressed request body may be

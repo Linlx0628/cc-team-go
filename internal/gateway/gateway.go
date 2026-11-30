@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -24,6 +25,11 @@ type Gateway struct {
 	client      *http.Client
 	sticky      *stickyLRU
 	runtime     runtimeCounters
+
+	// Upstream request-gzip probe bookkeeping (see gzip_probe.go).
+	gzipCache    sync.Map // profile -> gzipCachedVerdict
+	gzipProbing  sync.Map // profile -> struct{} (single-flight)
+	gzipProbeSem chan struct{}
 }
 
 // New builds a Gateway. cfgProvider is called per request (it may return a new
@@ -33,7 +39,12 @@ func New(cfgProvider func() *config.Config, deps Deps) (*Gateway, error) {
 	if cfgProvider == nil {
 		return nil, errors.New("gateway: cfgProvider is required")
 	}
-	g := &Gateway{cfgProvider: cfgProvider, deps: deps, sticky: newStickyLRU()}
+	g := &Gateway{
+		cfgProvider:  cfgProvider,
+		deps:         deps,
+		sticky:       newStickyLRU(),
+		gzipProbeSem: make(chan struct{}, gzipProbeConcurrent),
+	}
 	g.runtime.m = map[string]*atomic.Int64{}
 	if g.deps.Clock == nil {
 		g.deps.Clock = time.Now
