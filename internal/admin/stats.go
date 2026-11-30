@@ -441,7 +441,7 @@ func statsProtocolFilter(cfg *config.Config, protocol string) ([]string, string,
 		return nil, "", false
 	}
 	suffixes := []string{}
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		if string(p.Protocol) == protocol {
 			suffixes = append(suffixes, profileSuffix(p))
 		}
@@ -474,7 +474,7 @@ func poolLimit(pool *config.QuotaPool) int64 {
 
 func poolSuffixes(cfg *config.Config, poolName string) []string {
 	out := []string{}
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		name, _ := resolvePool(cfg, p)
 		if name == poolName {
 			out = append(out, profileSuffix(p))
@@ -571,7 +571,7 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 		profiles := []string{}
 		protocol := ""
 		billingType := ""
-		for _, p := range cfg.Profiles {
+		for _, p := range sortedProfiles(cfg) {
 			name, _ := resolvePool(cfg, p)
 			if name == poolName {
 				profiles = append(profiles, profileName(p))
@@ -584,7 +584,7 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 			}
 		}
 		anyQuota := false
-		for _, p := range cfg.Profiles {
+		for _, p := range sortedProfiles(cfg) {
 			name, _ := resolvePool(cfg, p)
 			if name != poolName {
 				continue
@@ -846,7 +846,7 @@ func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now t
 	}
 	const activeWindow = 5 * time.Minute
 	out := []map[string]any{}
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		if p == nil {
 			continue
 		}
@@ -897,10 +897,30 @@ func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now t
 	return out
 }
 
+// sortedProfiles returns config profiles in stable (suffix, name) order.
+// Go map iteration is randomised; every API response that mirrors a profile
+// list must sort so payloads are byte-stable (ETag/304 caching and a calm UI).
+func sortedProfiles(cfg *config.Config) []*config.Profile {
+	out := make([]*config.Profile, 0, len(cfg.Profiles))
+	for _, p := range cfg.Profiles {
+		if p != nil {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		si, sj := profileSuffix(out[i]), profileSuffix(out[j])
+		if si != sj {
+			return si < sj
+		}
+		return profileName(out[i]) < profileName(out[j])
+	})
+	return out
+}
+
 // listProfilesData returns the config-only profile listing used by selectors.
 func listProfilesData(cfg *config.Config) []map[string]any {
 	out := []map[string]any{}
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		if p == nil {
 			continue
 		}
@@ -966,7 +986,7 @@ func (s *Server) modelRateBoard(ctx context.Context, cfg *config.Config, now tim
 		}
 		r.profiles = append(r.profiles, profileName(p))
 	}
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		if p == nil {
 			continue
 		}
@@ -1011,7 +1031,7 @@ func (s *Server) modelRateBoard(ctx context.Context, cfg *config.Config, now tim
 		pointPeak := float64(0)
 		pointOffPeak := float64(0)
 		pointConfigured := false
-		for _, p := range cfg.Profiles {
+		for _, p := range sortedProfiles(cfg) {
 			if p == nil || !profileHasModel(p, m) {
 				continue
 			}
@@ -1062,7 +1082,7 @@ func (s *Server) modelRateBoard(ctx context.Context, cfg *config.Config, now tim
 }
 
 func firstProfileForModel(cfg *config.Config, model string) *config.Profile {
-	for _, p := range cfg.Profiles {
+	for _, p := range sortedProfiles(cfg) {
 		if p != nil && profileHasModel(p, model) {
 			return p
 		}

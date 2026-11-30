@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"cc-team-go/internal/httpzip"
 )
 
 var pool = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
@@ -20,7 +22,7 @@ func Middleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Add("Vary", "Accept-Encoding")
+		httpzip.AddVary(w.Header(), "Accept-Encoding")
 		cw := &compressWriter{ResponseWriter: w}
 		defer cw.close()
 		next.ServeHTTP(cw, r)

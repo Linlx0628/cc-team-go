@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cc-team-go/internal/config"
+	"cc-team-go/internal/httpzip"
 )
 
 const ssePreludeLimit = 64 * 1024
@@ -375,7 +376,7 @@ func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config
 			}
 			if g.deps.Retry429Mode == "retry-after" && resp.StatusCode == http.StatusTooManyRequests {
 				if ra := retryAfterSeconds(resp.Header); ra > 20 {
-					g.writeJSONResponse(w, resp.StatusCode, resp.Header, respBody, attempt)
+					g.writeJSONResponse(w, r, cfg, resp.StatusCode, resp.Header, respBody, attempt)
 					return nil, true
 				}
 			}
@@ -409,14 +410,14 @@ func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config
 				g.breakerSuccess(cand.Name())
 			}
 			g.recordUpstreamError(rc, cand, resp.StatusCode, respBody)
-			g.writeJSONResponse(w, resp.StatusCode, resp.Header, respBody, attempt)
+			g.writeJSONResponse(w, r, cfg, resp.StatusCode, resp.Header, respBody, attempt)
 			return nil, true
 		}
 		g.breakerSuccess(cand.Name())
 		model, counts := extractJSONUsage(respBody)
 		counts.Model = model
 		g.recordUsage(rc, cand, counts)
-		g.writeJSONResponse(w, resp.StatusCode, resp.Header, respBody, attempt)
+		g.writeJSONResponse(w, r, cfg, resp.StatusCode, resp.Header, respBody, attempt)
 		return nil, true
 	}
 	return &candidateFailure{kind: "proxy", status: http.StatusBadGateway}, false
@@ -457,14 +458,14 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 			}
 			if g.deps.Retry429Mode == "retry-after" {
 				if ra := retryAfterSeconds(resp.Header); ra > 20 {
-					g.writeBufferedResponse(w, resp.StatusCode, resp.Header, data)
+					g.writeBufferedResponse(w, r, cfg, resp.StatusCode, resp.Header, data)
 					return nil, true
 				}
 			}
 			if attempt < maxRetries && g.backoff(r.Context(), attempt, cfg) {
 				continue
 			}
-			g.writeBufferedResponse(w, resp.StatusCode, resp.Header, data)
+			g.writeBufferedResponse(w, r, cfg, resp.StatusCode, resp.Header, data)
 			return nil, true
 		}
 		if resp.StatusCode >= 400 {
@@ -500,7 +501,7 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 				g.breakerSuccess(cand.Name())
 			}
 			g.recordUpstreamError(rc, cand, resp.StatusCode, data)
-			g.writeBufferedResponse(w, resp.StatusCode, resp.Header, data)
+			g.writeBufferedResponse(w, r, cfg, resp.StatusCode, resp.Header, data)
 			return nil, true
 		}
 		g.breakerSuccess(cand.Name())
@@ -573,6 +574,8 @@ type streamPump struct {
 
 	prelude       bytes.Buffer
 	started       bool
+	out           io.Writer
+	gz            *httpzip.Writer
 	counts        usageCounts
 	model         string
 	streamFailure string
@@ -582,6 +585,7 @@ type streamPump struct {
 
 func (p *streamPump) run(resp *http.Response) *candidateFailure {
 	defer func() { _ = resp.Body.Close() }()
+	defer p.closeWriter()
 	reader := bufio.NewReaderSize(resp.Body, 32*1024)
 	var idleTimer *time.Timer
 	if p.idle > 0 {
@@ -606,7 +610,7 @@ func (p *streamPump) run(resp *http.Response) *candidateFailure {
 		line, err := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			if p.started {
-				if _, werr := p.w.Write(line); werr != nil {
+				if _, werr := p.out.Write(line); werr != nil {
 					p.clientGone = true
 					return nil
 				}
@@ -620,7 +624,7 @@ func (p *streamPump) run(resp *http.Response) *candidateFailure {
 				p.flushPrelude()
 			}
 			if p.started && len(bytes.TrimSpace(line)) == 0 {
-				flushResponse(p.w)
+				p.flush()
 			}
 			if idleTimer != nil {
 				idleTimer.Reset(p.idle)
@@ -645,7 +649,7 @@ func (p *streamPump) run(resp *http.Response) *candidateFailure {
 	if !p.started {
 		p.flushPrelude()
 	} else {
-		flushResponse(p.w)
+		p.flush()
 	}
 	if p.counts.hasTokens() {
 		p.g.recordUsage(p.rc, p.cand, p.counts)
@@ -665,12 +669,38 @@ func (p *streamPump) flushPrelude() {
 	p.w.Header().Set("Content-Type", "text/event-stream")
 	p.w.Header().Set("Cache-Control", "no-cache")
 	p.w.Header().Set("Connection", "keep-alive")
+	// SSE payloads are highly compressible JSON; when the client negotiated
+	// gzip encode the event stream while keeping per-event flushing.
+	if p.r != nil && p.cfg.Proxy.ResponseGzipEnabled() && httpzip.Accepts(p.r) {
+		p.w.Header().Set("Content-Encoding", "gzip")
+		httpzip.AddVary(p.w.Header(), "Accept-Encoding")
+	}
+	p.out = p.w
+	if p.w.Header().Get("Content-Encoding") == "gzip" {
+		p.gz = httpzip.NewWriter(p.w)
+		p.out = p.gz
+	}
 	p.w.WriteHeader(p.status)
 	if p.prelude.Len() > 0 {
-		_, _ = p.w.Write(p.prelude.Bytes())
+		_, _ = p.out.Write(p.prelude.Bytes())
 		p.prelude.Reset()
 	}
+	p.flush()
+}
+
+func (p *streamPump) flush() {
+	if p.gz != nil {
+		p.gz.Flush()
+		return
+	}
 	flushResponse(p.w)
+}
+
+func (p *streamPump) closeWriter() {
+	if p.gz != nil {
+		p.gz.Close()
+		p.gz = nil
+	}
 }
 
 // handleLine parses one raw SSE line for usage, model and in-band failures.

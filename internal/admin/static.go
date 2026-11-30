@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"io/fs"
@@ -12,8 +11,11 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
-	"time"
+	"sync"
+
+	"cc-team-go/internal/httpzip"
 )
 
 // reservedStaticPaths are owned by the platform bootstrap. The catch-all must
@@ -88,6 +90,7 @@ type staticHandler struct {
 	index []byte
 	etag  string
 	log   *slog.Logger
+	gz    sync.Map // asset name -> gzip bytes (computed once per process)
 }
 
 func (h *staticHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -135,21 +138,81 @@ func (h *staticHandler) serveFile(w http.ResponseWriter, r *http.Request, name s
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")
 	}
-	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(raw))
+	sum := sha256.Sum256(raw)
+	etag := `"` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("ETag", etag)
+	if ifNoneMatch(r, etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if httpzip.Accepts(r) && httpzip.Compressible(contentType) {
+		if enc := h.gzipped(name, raw); enc != nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			httpzip.AddVary(w.Header(), "Accept-Encoding")
+			w.Header().Set("Content-Length", strconv.Itoa(len(enc)))
+			_, _ = w.Write(enc)
+			return
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+	_, _ = w.Write(raw)
+}
+
+// gzipped returns a process-lifetime cached gzip encoding for a build asset.
+func (h *staticHandler) gzipped(name string, raw []byte) []byte {
+	if v, ok := h.gz.Load(name); ok {
+		return v.([]byte)
+	}
+	enc, ok := httpzip.Bytes(raw)
+	if !ok {
+		return nil
+	}
+	actual, _ := h.gz.LoadOrStore(name, enc)
+	return actual.([]byte)
+}
+
+func ifNoneMatch(r *http.Request, etag string) bool {
+	match := strings.TrimSpace(r.Header.Get("If-None-Match"))
+	if match == "" {
+		return false
+	}
+	for _, part := range strings.Split(match, ",") {
+		part = strings.TrimSpace(part)
+		if part == etag || part == "W/"+etag || strings.TrimPrefix(part, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *staticHandler) serveIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("ETag", h.etag)
-	if match := strings.TrimSpace(r.Header.Get("If-None-Match")); match != "" && strings.Contains(match, h.etag) {
+	if ifNoneMatch(r, h.etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == http.MethodHead {
+		w.Header().Set("Content-Length", strconv.Itoa(len(h.index)))
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	if httpzip.Accepts(r) {
+		if enc := h.gzipped("index.html", h.index); enc != nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			httpzip.AddVary(w.Header(), "Accept-Encoding")
+			w.Header().Set("Content-Length", strconv.Itoa(len(enc)))
+			_, _ = w.Write(enc)
+			return
+		}
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(h.index)))
 	_, _ = w.Write(h.index)
 }
 

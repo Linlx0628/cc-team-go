@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"cc-team-go/internal/config"
+	"cc-team-go/internal/httpzip"
 	"cc-team-go/internal/state"
 )
 
@@ -133,8 +134,19 @@ func (g *Gateway) now() time.Time { return g.deps.Clock() }
 func (g *Gateway) logger() *slog.Logger { return g.deps.Logger }
 
 // writeJSONResponse forwards a buffered upstream response, dropping hop-by-hop
-// and encoding headers that no longer describe the body.
-func (g *Gateway) writeJSONResponse(w http.ResponseWriter, status int, h http.Header, body []byte, attempt int) {
+// headers and encoding headers that no longer describe the body. The body is
+// gzipped for clients that negotiated it (egress optimisation).
+func (g *Gateway) writeJSONResponse(w http.ResponseWriter, r *http.Request, cfg *config.Config, status int, h http.Header, body []byte, attempt int) {
+	g.writeCompressed(w, r, cfg, status, h, body, attempt)
+}
+
+// writeBufferedResponse forwards an upstream non-200 body as-is (used by the
+// streaming path before any SSE byte has been produced).
+func (g *Gateway) writeBufferedResponse(w http.ResponseWriter, r *http.Request, cfg *config.Config, status int, h http.Header, body []byte) {
+	g.writeCompressed(w, r, cfg, status, h, body, 0)
+}
+
+func (g *Gateway) writeCompressed(w http.ResponseWriter, r *http.Request, cfg *config.Config, status int, h http.Header, body []byte, attempt int) {
 	copyResponseHeaders(w.Header(), h)
 	if attempt > 0 {
 		w.Header().Set("X-Proxy-Retry", fmt.Sprintf("%d", attempt))
@@ -142,16 +154,14 @@ func (g *Gateway) writeJSONResponse(w http.ResponseWriter, status int, h http.He
 	if w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", "application/json")
 	}
-	w.WriteHeader(status)
-	_, _ = w.Write(body)
-}
-
-// writeBufferedResponse forwards an upstream non-200 body as-is (used by the
-// streaming path before any SSE byte has been produced).
-func (g *Gateway) writeBufferedResponse(w http.ResponseWriter, status int, h http.Header, body []byte) {
-	copyResponseHeaders(w.Header(), h)
-	if w.Header().Get("Content-Type") == "" {
-		w.Header().Set("Content-Type", "application/json")
+	if cfg != nil && cfg.Proxy.ResponseGzipEnabled() && httpzip.Accepts(r) &&
+		w.Header().Get("Content-Encoding") == "" &&
+		httpzip.Compressible(w.Header().Get("Content-Type")) {
+		if enc, ok := httpzip.Bytes(body); ok {
+			body = enc
+			w.Header().Set("Content-Encoding", "gzip")
+			httpzip.AddVary(w.Header(), "Accept-Encoding")
+		}
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)

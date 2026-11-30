@@ -179,6 +179,15 @@ type ProxyConfig struct {
 	UploadBudgetAttempts     int   `yaml:"uploadBudgetAttempts" json:"uploadBudgetAttempts"`
 	UploadBudgetBytesMult    int   `yaml:"uploadBudgetBytesMult" json:"uploadBudgetBytesMult"`
 	UploadBudgetMinBytes     int64 `yaml:"uploadBudgetMinBytes" json:"uploadBudgetMinBytes"`
+	// ResponseGzip enables gzip compression of client-facing proxy responses
+	// (non-streaming JSON and SSE). Enabled by default; the legacy Node
+	// gateway always sent identity, which inflated egress substantially.
+	ResponseGzip *bool `yaml:"responseGzip" json:"responseGzip"`
+}
+
+// ResponseGzipEnabled reports whether proxy responses may be gzipped.
+func (p *ProxyConfig) ResponseGzipEnabled() bool {
+	return p.ResponseGzip == nil || *p.ResponseGzip
 }
 
 // Profile is one upstream provider plan. Profiles are grouped by protocol.
@@ -815,6 +824,10 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("CC_ADMIN_USERNAME"); v != "" {
 		c.Admin.Username = v
+	}
+	if v := os.Getenv("CC_PROXY_RESPONSE_GZIP"); v != "" {
+		on := v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "yes")
+		c.Proxy.ResponseGzip = &on
 	}
 	if v := os.Getenv("CC_LOG_LEVEL"); v != "" {
 		c.Log.Level = v
