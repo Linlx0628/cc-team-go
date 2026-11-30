@@ -227,7 +227,9 @@ func foldSessions(cfg *config.Config, usage []store.SessionUsageRow, tools []sto
 		a.requests += r.Requests
 		a.cacheCreation += r.CacheCreation
 		a.cacheRead += r.CacheRead
-		a.days += r.Days
+		if r.Days > a.days {
+			a.days = r.Days
+		}
 		if r.HasClient && (!a.hasClient || r.Client < a.client) {
 			a.client, a.hasClient = r.Client, true
 		}
@@ -320,9 +322,6 @@ func decorateSession(a *sessionAgg) sessionView {
 	if a.hasTools {
 		v.failRate = ratioPtr(a.errors, a.toolCalls)
 	}
-	if a.requests > 0 && a.requests <= fragmentMax {
-		// fragment 只影响汇总与用户表，流水里以布尔返回。
-	}
 	v.grades = sessGrades{
 		CacheRate: gradeCacheRate(v.cache),
 		FailRate:  gradeFailRate(v.failRate),
@@ -350,7 +349,7 @@ func (v sessionView) json() map[string]any {
 	a := v.agg
 	masked := maskUserKey(a.userKey)
 	var client any
-	if a.hasClient {
+	if a.hasClient && a.client != "" {
 		client = a.client
 	}
 	var project any
@@ -489,7 +488,7 @@ func (u *userAgg) add(v sessionView) {
 	}
 }
 
-func (u *userAgg) json(cfg *config.Config, ctx context.Context, s *Server) map[string]any {
+func (u *userAgg) json(cfg *config.Config, ctx context.Context, s *Server, name string) map[string]any {
 	tokens := u.input + u.output
 	cacheRate := ratioPtr(u.cacheRead, u.cacheRead+u.input)
 	newInput := perTurnPtr(u.input, u.input, u.requests)
@@ -509,8 +508,8 @@ func (u *userAgg) json(cfg *config.Config, ctx context.Context, s *Server) map[s
 		"key":                 u.key,
 		"userKey":             masked,
 		"user_key":            masked,
-		"userName":            miscUserName(ctx, s, cfg, u.key),
-		"user_name":           miscUserName(ctx, s, cfg, u.key),
+		"userName":            name,
+		"user_name":           name,
 		"sessions":            u.sessions,
 		"requests":            u.requests,
 		"automation":          u.sessions > 0 && u.automationSessions == u.sessions,
@@ -643,13 +642,13 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 
 	notes := []string{
 		"数据源：usage_session（token/缓存）、tool_events（工具调用/失败/文件净产出）、usage_daily（总量）；工具明细保留 90 天。",
+		"没有工具事件的会话，tool_calls/errors/files/net_lines/fail_rate/project 为 null（不补 0、不猜项目）。",
 		"会话名需要读取客户端本机会话文件，服务端无法获取，title 恒为 null。",
 	}
-	if userParam != "" {
-		if len(miscResolveUserKeys(cfg, userParam)) == 0 {
-			writeJSON(w, http.StatusOK, s.sessionsPayload(cfg, ctx, from, to, nil, nil, nil, limit, notes))
-			return
-		}
+	userKeys := sessionUserKeys(cfg, userParam)
+	if userParam != "" && len(userKeys) == 0 {
+		writeJSON(w, http.StatusOK, s.sessionsPayload(cfg, ctx, from, to, nil, nil, nil, limit, notes))
+		return
 	}
 
 	svc, err := s.productionService()
@@ -671,7 +670,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		FileTools: fileTools, DocExts: production.DocExts,
 	}
 	if userParam != "" {
-		scope.UserKeys = miscResolveUserKeys(cfg, userParam)
+		scope.UserKeys = userKeys
 	}
 	usage, err := s.store.SessionUsageRows(ctx, scope)
 	if err != nil {
@@ -752,6 +751,32 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.sessionsPayload(cfg, ctx, from, to, views, userOrder, totals, limit, notes))
 }
 
+// sessionUserKeys expands a drill-down user into every key that may hold rows:
+// the raw key, masked forms, the legacy 12-char stub, and for a long raw key
+// its own stub (legacy rows were written with the truncated key).
+func sessionUserKeys(cfg *config.Config, raw string) []string {
+	keys := miscResolveUserKeys(cfg, raw)
+	if raw == "" {
+		return keys
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(keys)+1)
+	add := func(k string) {
+		if k == "" || seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	for _, k := range keys {
+		add(k)
+		if len(k) > 12 {
+			add(k[:12])
+		}
+	}
+	return out
+}
+
 func (s *Server) sessionsPayload(cfg *config.Config, ctx context.Context, from, to string,
 	views []sessionView, users []*userAgg, totals []store.UsageTotalRow, limit int, notes []string) map[string]any {
 
@@ -760,18 +785,27 @@ func (s *Server) sessionsPayload(cfg *config.Config, ctx context.Context, from, 
 	if limit > 0 && shown > limit {
 		shown = limit
 	}
+	names := map[string]string{}
+	nameOf := func(key string) string {
+		if name, ok := names[key]; ok {
+			return name
+		}
+		name := miscUserName(ctx, s, cfg, key)
+		names[key] = name
+		return name
+	}
 	sessionRows := make([]map[string]any, 0, shown)
 	for i := 0; i < shown; i++ {
 		v := views[i]
 		m := v.json()
-		m["userName"] = miscUserName(ctx, s, cfg, v.agg.userKey)
+		m["userName"] = nameOf(v.agg.userKey)
 		m["user_name"] = m["userName"]
 		sessionRows = append(sessionRows, m)
 	}
 
 	userRows := make([]map[string]any, 0, len(users))
 	for _, u := range users {
-		userRows = append(userRows, u.json(cfg, ctx, s))
+		userRows = append(userRows, u.json(cfg, ctx, s, nameOf(u.key)))
 	}
 	summary := summarizeSessions(views, len(users))
 
