@@ -468,8 +468,9 @@ test_admin_writes() {
   call POST /api/data-import/preview '{"data":{"users":{"jx-import":{"name":"imported","totalInputTokens":10,"totalOutputTokens":5,"totalRequests":1,"cacheCreationTokens":0,"cacheReadTokens":0}}}}'
   check "POST /api/data-import/preview" 200 "$STATUS"
   check_json "preview exposes sourceHash" 'len(d["sourceHash"])' 64
-  call POST /api/upstream-quota/console-login/start '{}'
-  check "POST /api/upstream-quota/console-login/start (not implemented)" 501 "$STATUS"
+  call POST /api/upstream-quota/console-login/start '{"id":"aliyun-tokenplan"}'
+  check "POST /api/upstream-quota/console-login/start" 200 "$STATUS"
+  check_json "console-login start returns state" 'len(d["state"])' 32
   call POST /api/clear-errors '{}'
   check "POST /api/clear-errors" 200 "$STATUS"
   call POST /api/sticky/clear '{}'
