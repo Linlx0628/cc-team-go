@@ -148,3 +148,19 @@
 - 反向代理/LB：开 HTTP/2（h2）与 keepalive，关闭对 `text/event-stream` 的缓冲（`proxy_buffering off`）；代理层关闭自己的 gzip/ETag，交给应用统一处理（避免二次压缩与 ETag 失效）。示例见 `deploy/proxy/nginx-http2.conf`、`deploy/proxy/haproxy.cfg`、`deploy/proxy/README.md`（多实例无 sticky、Redis/Postgres/S3 共享状态、`/readyz` 健康检查）。
 
 多实例状态共享已实测：两实例共用 Redis 时，150 个并发请求只放行全局 60 个（与单实例一致），其余 429；详见 `docs/LB-TEST.md`。
+
+## 按需 section 的控制面流量（前端口径）
+
+仪表盘每 30s 轮询 `/api/stats` 时只取当前工作区需要的 section（`SECTION_MAP`），避免全量返回。实测（生产账号，gzip 与 identity 对比，字节为响应体）：
+
+| 工作区 / section | identity | gzip | 相对全量(-gzip) |
+|---|---|---|---|
+| 全量（概览） | 208,346 B | 33,570 B | — |
+| `users` | 64,978 B | 11,435 B | -66% |
+| `detail` | 38,194 B | 6,631 B | -80% |
+| `profiles` / `planrates` | 35,670 B | 5,741 B | -83% |
+| `rates` | 17,590 B | 1,906 B | -94% |
+| `clients` | 3,004 B | 856 B | -97% |
+| `errors` | 52 B | 52 B（低于压缩阈值不压） | -99.8% |
+
+带 `If-None-Match` 的轮询返回 `304`、0 字节（ETag 由响应内容计算，`generatedAt` 等易变字段已剔除）。前端只在页面可见时轮询（`document.hidden`），隐藏立即停止，进一步降低出网。
