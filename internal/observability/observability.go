@@ -127,6 +127,8 @@ type Metrics struct {
 	inFlight  atomic.Int64
 	upstream  atomic.Int64
 	latencyMS atomic.Int64
+	reqBytes  atomic.Int64
+	respBytes atomic.Int64
 }
 
 // IncRequest counts an inbound request.
@@ -141,6 +143,12 @@ func (m *Metrics) IncUpstream() { m.upstream.Add(1) }
 // AddLatency accumulates request latency for averaging.
 func (m *Metrics) AddLatency(d time.Duration) { m.latencyMS.Add(d.Milliseconds()) }
 
+// AddResponseBytes accumulates response body bytes (post-compression).
+func (m *Metrics) AddResponseBytes(n int64) { m.respBytes.Add(n) }
+
+// AddRequestBytes accumulates request body bytes.
+func (m *Metrics) AddRequestBytes(n int64) { m.reqBytes.Add(n) }
+
 // InFlight tracks currently active proxy requests.
 func (m *Metrics) InFlight() *atomic.Int64 { return &m.inFlight }
 
@@ -151,9 +159,13 @@ func (m *Metrics) Middleware(next http.Handler) http.Handler {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		m.requests.Add(1)
 		m.inFlight.Add(1)
+		if r.ContentLength > 0 {
+			m.reqBytes.Add(r.ContentLength)
+		}
 		defer func() {
 			m.inFlight.Add(-1)
 			m.AddLatency(time.Since(start))
+			m.respBytes.Add(rec.bytes)
 			if rec.status >= 500 {
 				m.errors.Add(1)
 			}
@@ -173,4 +185,6 @@ func (m *Metrics) TextHandler(w http.ResponseWriter, r *http.Request) {
 	write("cc_team_http_in_flight", "Currently active HTTP requests.", strconv.FormatInt(m.inFlight.Load(), 10))
 	write("cc_team_upstream_requests_total", "Total upstream dispatches.", strconv.FormatInt(m.upstream.Load(), 10))
 	write("cc_team_http_latency_ms_total", "Accumulated request latency in milliseconds.", strconv.FormatInt(m.latencyMS.Load(), 10))
+	write("cc_team_http_request_bytes_total", "Accumulated inbound request body bytes.", strconv.FormatInt(m.reqBytes.Load(), 10))
+	write("cc_team_http_response_bytes_total", "Accumulated outbound response body bytes (after gzip).", strconv.FormatInt(m.respBytes.Load(), 10))
 }
