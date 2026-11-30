@@ -12,6 +12,7 @@
 
 # data & artifacts
 /data/
+/blobs/
 /coverage/
 /tmp/
 /backups/
