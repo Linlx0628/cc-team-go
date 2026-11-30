@@ -279,7 +279,14 @@ func (s *Server) handlePointBudgetBulk(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	users, err := stringList(body["users"])
+	rawUsers, hasUsers := body["users"]
+	if !hasUsers {
+		rawUsers = body["keys"]
+	}
+	if rawUsers == nil {
+		rawUsers = body["memberKeys"]
+	}
+	users, err := stringList(rawUsers)
 	if err != nil || len(users) == 0 {
 		writeError(w, http.StatusBadRequest, "invalid_request", "users must be a non-empty list of member keys")
 		return
@@ -375,6 +382,9 @@ func (s *Server) handleProfilePointLimitsSave(w http.ResponseWriter, r *http.Req
 	if !present {
 		raw, present = body["profilePointLimits"]
 	}
+	if !present {
+		raw, present = body["profiles"]
+	}
 	if !present || raw == nil {
 		writeError(w, http.StatusBadRequest, "invalid_request", "limits is required")
 		return
@@ -385,13 +395,25 @@ func (s *Server) handleProfilePointLimitsSave(w http.ResponseWriter, r *http.Req
 		return
 	}
 	err := s.cfg.Update(r.Context(), func(next *config.Config) error {
+		merged := map[string]*config.ProfilePointLimit{}
+		for name, existing := range next.ProfilePointLimits {
+			merged[name] = existing
+		}
 		for profileName, limit := range limits {
 			if limit == nil {
-				delete(limits, profileName)
+				delete(merged, profileName)
 				continue
 			}
 			if next.Profiles[profileName] == nil {
 				return apiErrorf(http.StatusBadRequest, "invalid_request", "unknown profile %q", profileName)
+			}
+			if prev := merged[profileName]; prev != nil {
+				if limit.Users == nil {
+					limit.Users = prev.Users
+				}
+				if limit.Total == nil {
+					limit.Total = prev.Total
+				}
 			}
 			for userKey, cap := range limit.Users {
 				if cap == nil {
@@ -417,8 +439,9 @@ func (s *Server) handleProfilePointLimitsSave(w http.ResponseWriter, r *http.Req
 					return apiErrorf(http.StatusBadRequest, "invalid_request", "an enabled profile point limit requires points > 0")
 				}
 			}
+			merged[profileName] = limit
 		}
-		next.ProfilePointLimits = limits
+		next.ProfilePointLimits = merged
 		return nil
 	})
 	if err != nil {
