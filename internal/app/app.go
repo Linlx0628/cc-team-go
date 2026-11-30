@@ -226,7 +226,8 @@ func Boot(configPath string, opts Options) (*App, error) {
 func (a *App) Hooks() platform.Hooks {
 	return platform.Hooks{
 		Mount: func(mux *http.ServeMux) {
-			mux.Handle("/v1/", a.Gateway.Handler()) // keep raw: SSE flush/WS hijack must pass through
+			// 数据面同样计数，便于用 /metrics 观察出网字节、错误率与在途请求（Recorder 支持 Flush，SSE 不受影响）。
+			mux.Handle("/v1/", a.Metrics.Middleware(a.Gateway.Handler())) // keep raw: SSE flush/WS hijack must pass through
 			if a.Admin == nil && a.Member == nil {
 				return
 			}

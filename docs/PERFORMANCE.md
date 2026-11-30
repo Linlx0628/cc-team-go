@@ -134,3 +134,5 @@
 - 上游连接池已设 `ForceAttemptHTTP2=true`、`MaxIdleConns=200`、`MaxIdleConnsPerHost=50`、`DisableCompression=true`（我们自己协商，避免双重解压）；高并发部署时可把 `MaxIdleConnsPerHost` 调到 100。
 - 网关→客户端：同域部署，静态资源走 7 天 immutable，API 走 ETag/304 + gzip；SSE 按事件 Flush，避免攒批。
 - 反向代理/LB：开 HTTP/2（h2）与 keepalive，关闭对 `text/event-stream` 的缓冲（`proxy_buffering off`）；代理层关闭自己的 gzip/ETag，交给应用统一处理（避免二次压缩与 ETag 失效）。示例见 `deploy/proxy/nginx-http2.conf`、`deploy/proxy/haproxy.cfg`、`deploy/proxy/README.md`（多实例无 sticky、Redis/Postgres/S3 共享状态、`/readyz` 健康检查）。
+
+多实例状态共享已实测：两实例共用 Redis 时，150 个并发请求只放行全局 60 个（与单实例一致），其余 429；详见 `docs/LB-TEST.md`。
