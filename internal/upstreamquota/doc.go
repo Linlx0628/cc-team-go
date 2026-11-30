@@ -10,6 +10,7 @@
 //   - accessKey：云平台 AK/SK（extra.accessKeyId / accessKeySecret），同厂商平台可复用；
 //   - none：控制台令牌 / Cookie（硅基流动、小米 MiMo）。
 //
-// 目录（Catalog）不联网，只描述 21 个平台；Snapshot 才发请求。sites（中转站站点级抓取）
-// 仍为 TODO：目前会列出站点并返回未实现错误。
+// 站点型平台（Sub2API / NewAPI）是「多实例」的：目录与快照按 config.sites[] 展开，
+// 每个站点一张卡片（id = "类型:站点key"），地址缺省由站点所选方案的 upstream 推导，
+// 凭据按站点的 keySource 解析。Catalog 不联网，Snapshot 才发请求。
 package upstreamquota

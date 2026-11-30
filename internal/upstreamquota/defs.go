@@ -37,6 +37,22 @@ type def struct {
 	DocsURL          string
 	Note             string
 	Run              runFunc
+
+	// 中转站（Sub2API / NewAPI）是「站点型」平台：配置不在 providers[id] 里，而在
+	// config.sites[] 里，一个站点一张卡片（id = 类型:站点key）。下面几个标记描述这种形态。
+	MultiInstance   bool         // 可以配置多个站点：快照按站点展开成多张卡片
+	SiteFromProfile bool         // 站点地址可由所选方案的 upstream 推导
+	ProfileOnly     bool         // 地址与 Key 都只能来自方案（Sub2API）
+	TokenCredential bool         // 凭据是控制台系统访问令牌，Authorization 不带 Bearer（NewAPI）
+	ExtraFields     []extraField // 设置页额外输入项（如 NewAPI 的 userId / quotaPerUnit）
+}
+
+// extraField 是站点型平台在设置页需要额外展示的输入项。
+type extraField struct {
+	Key         string
+	Label       string
+	Placeholder string
+	Type        string // 空 = 文本；password = 密码框
 }
 
 type runFunc func(ctx context.Context, s *Service, d *def, pc *config.UpstreamProvider, cred *credential, env *queryEnv) (queryResult, error)
@@ -159,13 +175,26 @@ var providerDefs = []*def{
 	{
 		ID: "sub2api", Name: "Sub2API 中转站", Group: groupGateway, Credential: "apiKey",
 		DefaultKeySource: "profile", DefaultEnabled: true, Bucket: bucketBalance,
+		MultiInstance: true, SiteFromProfile: true, ProfileOnly: true,
 		ConsoleURL: "",
-		// TODO(upstreamquota): multiInstance + siteFromProfile；GET {site}/v1/usage。
+		DocsURL:    "https://github.com/zhuifengshaonian6/api-balance-checker-extension",
+		Note: "开源中转网关 Sub2API：GET {站点}/v1/usage，Bearer 用站点发的 API Key（就是方案成员密钥），" +
+			"不需要面板登录态。unrestricted 模式给钱包/订阅剩余额度；quota_limited 模式按 5 小时 / 1 天 / 7 天窗口给限额。",
+		Run: runSub2API,
 	},
 	{
 		ID: "newapi", Name: "NewAPI 中转站", Group: groupGateway, Credential: "apiKey",
 		DefaultKeySource: "inline", DefaultEnabled: true, Bucket: bucketBalance,
-		// TODO(upstreamquota): multiInstance + siteFromProfile；/api/status + /api/user/self。
+		MultiInstance: true, SiteFromProfile: true, TokenCredential: true,
+		DocsURL: "https://apifox.newapi.ai/",
+		Note: "开源中转网关 NewAPI：GET {站点}/api/user/self 读 quota / used_quota，单位由 /api/status 的" +
+			"quota_per_unit 决定（默认 500000 = 1 美元）。凭据是控制台「个人设置 → 生成系统访问令牌」，" +
+			"不是 sk- 中转 Key；请求还要带 New-Api-User 头（数字用户 ID）。",
+		ExtraFields: []extraField{
+			{Key: "userId", Label: "用户 ID（New-Api-User）", Placeholder: "控制台个人信息里的数字 ID"},
+			{Key: "quotaPerUnit", Label: "每单位额度（可选）", Placeholder: "留空=读 /api/status，再退 500000"},
+		},
+		Run: runNewAPI,
 	},
 	{
 		ID: "siliconflow", Name: "硅基流动 SiliconFlow", Group: groupBalance, Credential: "none",

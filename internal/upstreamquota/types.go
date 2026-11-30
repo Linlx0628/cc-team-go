@@ -27,6 +27,8 @@ type Status struct {
 	Bucket   string `json:"bucket"` // plan | balance；面板只按这两桶分段
 	Provider string `json:"provider"`
 	Kind     string `json:"kind"` // provider | site
+	// SiteKey 是站点型平台（Sub2API / NewAPI）的站点 key；普通平台为空。
+	SiteKey string `json:"siteKey,omitempty"`
 
 	Enabled      bool `json:"enabled"`
 	Configured   bool `json:"configured"`

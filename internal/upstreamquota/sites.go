@@ -1,0 +1,418 @@
+package upstreamquota
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"cc-team-go/internal/config"
+)
+
+// ── 站点实例 ───────────────────────────────────────────────────────────────
+//
+// Sub2API / NewAPI 是「站点型」平台：一个平台可以配多个站点，每个站点一张卡片。
+// 配置来源是 config.UpstreamQuotaConfig.Sites[]，卡片 id = "类型:站点key"，
+// providers[类型] 里不再承载这类平台的凭据（旧配置迁移由调用方/设置页完成）。
+
+// siteProvider 把站点配置适配成查询层认识的 UpstreamProvider 形状。
+func siteProvider(site *config.UpstreamSite) *config.UpstreamProvider {
+	if site == nil {
+		return &config.UpstreamProvider{}
+	}
+	return &config.UpstreamProvider{
+		Enabled:       site.Enabled,
+		KeySource:     site.KeySource,
+		APIKey:        site.APIKey,
+		ProfileSuffix: site.ProfileSuffix,
+		MemberKey:     site.MemberKey,
+		BaseURL:       site.BaseURL,
+		Label:         site.Label,
+		Extra:         site.Extra,
+	}
+}
+
+// profileForSite 按 suffix 找方案；旧版还允许直接写方案名，这里保持兼容。
+func profileForSite(cfg *config.Config, key string) *config.Profile {
+	key = strings.TrimSpace(key)
+	if cfg == nil || key == "" {
+		return nil
+	}
+	if p, ok := cfg.ProfileBySuffix(key); ok && p != nil {
+		return p
+	}
+	for _, name := range cfg.ProfileNames() {
+		if p := cfg.Profiles[name]; p != nil && strings.TrimSpace(p.Name) == key {
+			return p
+		}
+	}
+	return nil
+}
+
+// siteInstances 按平台定义顺序展开配置里的站点；未知类型的站点直接忽略
+// （Validate 会在保存时拦截，这里只保证快照不因脏数据崩掉）。
+func (s *Service) siteInstances(uq *config.UpstreamQuotaConfig) []instance {
+	if uq == nil || len(uq.Sites) == 0 {
+		return nil
+	}
+	cfg := s.config()
+	out := make([]instance, 0, len(uq.Sites))
+	for _, d := range orderedDefs {
+		if !d.MultiInstance {
+			continue
+		}
+		for _, site := range uq.Sites {
+			if site == nil || strings.TrimSpace(site.Type) != d.ID {
+				continue
+			}
+			out = append(out, s.siteInstance(cfg, d, site))
+		}
+	}
+	return out
+}
+
+func (s *Service) siteInstance(cfg *config.Config, d *def, site *config.UpstreamSite) instance {
+	pc := siteProvider(site)
+	suffix := strings.TrimSpace(site.ProfileSuffix)
+	prof := profileForSite(cfg, suffix)
+	if d.SiteFromProfile && strings.TrimSpace(pc.BaseURL) == "" && prof != nil {
+		if base := siteBaseFromUpstream(prof.Upstream); base != "" {
+			pc.BaseURL = base
+		}
+	}
+
+	// 卡片名：站点 label 优先（用户显式命名），其次旧版 ProfileOnly 的方案名，
+	// 再退站点 key，最后平台名。
+	name := strings.TrimSpace(site.Label)
+	if name == "" && d.ProfileOnly && prof != nil {
+		name = strings.TrimSpace(prof.Name)
+	}
+	if name == "" {
+		name = strings.TrimSpace(site.Key)
+	}
+	if name == "" {
+		name = d.Name
+	}
+
+	return instance{
+		id:      d.ID + ":" + strings.TrimSpace(site.Key),
+		def:     d,
+		pc:      pc,
+		site:    site,
+		name:    name,
+		enabled: site.Enabled,
+	}
+}
+
+// ── Sub2API ────────────────────────────────────────────────────────────────
+
+func runSub2API(ctx context.Context, s *Service, d *def, pc *config.UpstreamProvider, cred *credential, env *queryEnv) (queryResult, error) {
+	base := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
+	if base == "" {
+		return queryResult{}, errors.New("先在「方案」里选中转站方案，或在「接入点覆盖」里填站点地址")
+	}
+	res, err := s.httpJSON(ctx, "GET", base+"/v1/usage", bearerHeaders(cred.Key), "", env.timeoutMS)
+	if err != nil {
+		return queryResult{}, runErr(err, cred)
+	}
+	if !res.OK {
+		return queryResult{}, runErr(apiError(res, ""), cred)
+	}
+	items, perr := parseSub2ApiUsage(res.JSON, env.now)
+	if perr != nil {
+		return queryResult{}, perr
+	}
+	return queryResult{Items: items}, nil
+}
+
+// parseSub2ApiUsage 复刻旧版 parseSub2ApiUsage（lib/upstream-quota.mjs:1086-1148）。
+// 响应有两种形态：unrestricted 给钱包/订阅余额，quota_limited 给 rate_limits 窗口。
+func parseSub2ApiUsage(j map[string]any, now time.Time) ([]Item, error) {
+	d := j
+	if m := mapOf(j["data"]); m != nil {
+		d = m
+	}
+	if d == nil {
+		d = map[string]any{}
+	}
+	quota := mapOf(d["quota"])
+	unit := strField(d, "unit", "currency")
+
+	items := make([]Item, 0, 4)
+	for i, raw := range sliceOf(d["rate_limits"]) {
+		l := mapOf(raw)
+		if l == nil {
+			continue
+		}
+		total, hasTotal := num(firstVal(l["limit"], l["total"]))
+		used, hasUsed := num(l["used"])
+		remaining, hasRem := num(l["remaining"])
+		if !hasTotal && !hasUsed && !hasRem {
+			continue
+		}
+
+		window := strings.TrimSpace(strField(l, "window"))
+		idPart := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", firstVal(l["window"], i))))
+		if idPart == "" {
+			idPart = strconv.Itoa(i)
+		}
+
+		rem := ptrIfOK(remaining, hasRem)
+		if rem == nil && hasTotal && hasUsed {
+			rem = roundPtr(total-used, 6)
+		}
+		resets := toEpoch(firstVal(l["reset_at"], l["resetAt"]))
+		if resets == nil {
+			resets = relTo(firstVal(l["reset_after_seconds"], l["resetInSec"]), now)
+		}
+		var percent *float64
+		if p, ok := num(l["percent"]); ok {
+			percent = fp(p)
+		}
+		item := Item{
+			ID:        "sub2api-" + idPart,
+			Label:     sub2apiWindowLabel(window),
+			Kind:      "quota",
+			Used:      ptrIfOK(used, hasUsed),
+			Total:     ptrIfOK(total, hasTotal),
+			Remaining: rem,
+			Percent:   pctOf(ptrIfOK(used, hasUsed), ptrIfOK(total, hasTotal), percent),
+			Unit:      unit,
+			ResetsAt:  resets,
+			Note:      strField(l, "status"),
+		}
+		items = append(items, item)
+	}
+
+	remaining, hasRem := num(firstVal(d["remaining"], d["balance"], d["available"], quota["remaining"], quota["balance"]))
+	used, hasUsed := num(firstVal(d["used"], d["usage"], d["consumed"], d["total_used"], quota["used"]))
+	total, hasTotal := num(firstVal(d["total"], d["limit"], quota["total"]))
+	if hasRem || hasUsed || hasTotal {
+		var totalCalc *float64
+		if hasTotal {
+			totalCalc = fp(total)
+		} else if hasRem && hasUsed {
+			totalCalc = roundPtr(remaining+used, 6)
+		}
+		var rem *float64
+		if hasRem {
+			rem = fp(remaining)
+		} else if totalCalc != nil && hasUsed {
+			rem = roundPtr(*totalCalc-used, 6)
+		}
+
+		label := "账户余额"
+		if totalCalc != nil {
+			label = "剩余额度"
+		}
+		noteBits := make([]string, 0, 4)
+		if mode := strField(d, "mode"); mode != "" {
+			noteBits = append(noteBits, "模式 "+mode)
+		}
+		if status := strField(d, "status"); status != "" {
+			noteBits = append(noteBits, "状态 "+status)
+		}
+		if valid, ok := boolField(d, "isValid"); ok && !valid {
+			noteBits = append(noteBits, "Key 已停用")
+		}
+		balanceUnit := unit
+		if balanceUnit == "" {
+			balanceUnit = "USD"
+		}
+		item := Item{
+			ID:        "sub2api-balance",
+			Label:     label,
+			Kind:      "balance",
+			Used:      ptrIfOK(used, hasUsed),
+			Total:     totalCalc,
+			Remaining: rem,
+			Unit:      balanceUnit,
+			ResetsAt:  toEpoch(firstVal(d["expires_at"], d["expiresAt"], d["expired_at"], d["expiration"])),
+			Note:      strings.Join(noteBits, " · "),
+		}
+		items = append([]Item{item}, items...)
+	}
+
+	if len(items) == 0 {
+		return nil, errors.New("响应里既没有余额也没有 rate_limits（检查站点地址与 Key，或上游响应结构有变）")
+	}
+	return items, nil
+}
+
+func sub2apiWindowLabel(window string) string {
+	switch strings.ToLower(strings.TrimSpace(window)) {
+	case "5h":
+		return "5 小时窗口"
+	case "1d", "24h":
+		return "1 天窗口"
+	case "7d":
+		return "7 天窗口"
+	case "30d":
+		return "30 天窗口"
+	}
+	if strings.TrimSpace(window) == "" {
+		return "额度窗口"
+	}
+	return strings.ToUpper(strings.TrimSpace(window)) + " 窗口"
+}
+
+// ── NewAPI ─────────────────────────────────────────────────────────────────
+
+func runNewAPI(ctx context.Context, s *Service, d *def, pc *config.UpstreamProvider, cred *credential, env *queryEnv) (queryResult, error) {
+	base := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
+	if base == "" {
+		return queryResult{}, errors.New("先在「方案」里选中转站方案，或在「接入点覆盖」里填站点地址")
+	}
+	headers := map[string]string{
+		"Authorization": cred.Key, // NewAPI 的系统访问令牌：裸值，不带 Bearer
+		"Accept":        "application/json",
+	}
+	uid := strings.TrimSpace(cred.Extra["userId"])
+	if uid != "" {
+		headers["New-Api-User"] = uid
+	}
+
+	// /api/status 是公开接口：只用来取 quota_per_unit（及货币显示方式），失败不致命。
+	var warnings []string
+	var statusJSON map[string]any
+	stRes, stErr := s.httpJSON(ctx, "GET", base+"/api/status", nil, "", env.timeoutMS)
+	switch {
+	case stErr != nil:
+		warnings = append(warnings, fmt.Sprintf("/api/status 读不到（%v），按默认 500000 单位折算", stErr))
+	case !stRes.OK:
+		warnings = append(warnings, fmt.Sprintf("/api/status 读不到（HTTP %d），按默认 500000 单位折算", stRes.Status))
+	default:
+		statusJSON = stRes.JSON
+	}
+
+	res, err := s.httpJSON(ctx, "GET", base+"/api/user/self", headers, "", env.timeoutMS)
+	if err != nil {
+		return queryResult{}, runErr(err, cred)
+	}
+	if !res.OK {
+		hint := ""
+		if uid == "" {
+			hint = "（没填用户 ID 时 NewAPI 可能拒绝，去控制台个人信息里取数字 ID）"
+		}
+		return queryResult{}, runErr(apiError(res, hint), cred)
+	}
+	items, perr := parseNewApiSelf(res.JSON, statusJSON, cred.Extra)
+	if perr != nil {
+		return queryResult{}, perr
+	}
+	return queryResult{Items: items, Warnings: warnings}, nil
+}
+
+// parseNewApiSelf 复刻旧版 parseNewApiSelf（lib/upstream-quota.mjs:1149-1215）。
+func parseNewApiSelf(j map[string]any, status map[string]any, extra map[string]string) ([]Item, error) {
+	if j == nil {
+		j = map[string]any{}
+	}
+	if success, ok := boolField(j, "success"); ok && !success {
+		msg := strField(j, "message")
+		if msg == "" {
+			msg = "NewAPI 返回 success:false"
+		}
+		return nil, errors.New(msg)
+	}
+
+	d := j
+	if m := mapOf(j["data"]); m != nil {
+		d = m
+	}
+
+	perUnit := 500000.0
+	if v, ok := numField(status, "quota_per_unit"); ok && v != 0 {
+		perUnit = v
+	} else if v, ok := num(extra["quotaPerUnit"]); ok && v != 0 {
+		perUnit = v
+	}
+
+	symbol := "$"
+	if display, ok := boolField(status, "display_in_currency"); ok && !display {
+		symbol = ""
+	} else if s := strField(status, "custom_currency_symbol"); s != "" {
+		symbol = s
+	}
+
+	rawQuota, hasQuota := num(d["quota"])
+	rawUsed, hasUsed := num(d["used_quota"])
+	if !hasQuota && !hasUsed {
+		return nil, errors.New("响应里没有 quota / used_quota（系统访问令牌或用户 ID 可能不对）")
+	}
+
+	toMoney := func(v float64) *float64 {
+		return roundPtr(v/perUnit, 6)
+	}
+	var remaining, used, total *float64
+	if hasQuota {
+		remaining = toMoney(rawQuota)
+	}
+	if hasUsed {
+		used = toMoney(rawUsed)
+	}
+	if remaining != nil && used != nil {
+		total = roundPtr(*remaining+*used, 6)
+	}
+
+	noteBits := make([]string, 0, 5)
+	name := strField(d, "display_name")
+	if name == "" {
+		name = strField(d, "username")
+	}
+	if name != "" {
+		noteBits = append(noteBits, "用户 "+name)
+	}
+	if group := strField(d, "group"); group != "" {
+		noteBits = append(noteBits, "用户组 "+group)
+	}
+	if _, ok := d["request_count"]; ok {
+		noteBits = append(noteBits, "累计请求 "+plainNum(d["request_count"]))
+	}
+	unitLabel := symbol
+	if unitLabel == "" {
+		unitLabel = "额度"
+	}
+	noteBits = append(noteBits, fmt.Sprintf("1 %s = %s 单位", unitLabel, plainNum(perUnit)))
+
+	unit := symbol
+	if unit == "" {
+		unit = "USD"
+	}
+	return []Item{{
+		ID:        "newapi-balance",
+		Label:     "剩余额度",
+		Kind:      "balance",
+		Used:      used,
+		Total:     total,
+		Remaining: remaining,
+		Unit:      unit,
+		Note:      strings.Join(noteBits, " · "),
+	}}, nil
+}
+
+// ── 小工具 ─────────────────────────────────────────────────────────────────
+
+// firstVal 复刻旧版 firstOf：跳过 nil 与空字符串，但保留 0 / false。
+func firstVal(vals ...any) any {
+	for _, v := range vals {
+		if v == nil {
+			continue
+		}
+		if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+			continue
+		}
+		return v
+	}
+	return nil
+}
+
+// plainNum 把 JSON 数值/字符串写成人类可读的短文本（不补多余小数）。
+func plainNum(v any) string {
+	if f, ok := num(v); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}

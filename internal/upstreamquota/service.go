@@ -78,6 +78,7 @@ type instance struct {
 	id      string
 	def     *def
 	pc      *config.UpstreamProvider
+	site    *config.UpstreamSite // 站点型平台（中转站）时非空
 	name    string
 	enabled bool
 }
@@ -108,32 +109,30 @@ func (s *Service) instanceByID(uq *config.UpstreamQuotaConfig, id string) (insta
 			return inst, true
 		}
 	}
+	for _, inst := range s.siteInstances(uq) {
+		if inst.id == id {
+			return inst, true
+		}
+	}
 	return instance{}, false
 }
 
-// Catalog 返回静态目录（不联网、不读缓存）：21 个平台的定义与启用状态。
+// Catalog 返回静态目录（不联网、不读缓存）：21 个平台的定义与启用状态，
+// 以及站点型平台（Sub2API / NewAPI）按站点展开的条目（kind=site）。
 func (s *Service) Catalog() []Status {
 	uq := s.quotaConfig()
-	out := make([]Status, 0, len(orderedDefs))
+	siteInsts := s.siteInstances(&uq)
+	out := make([]Status, 0, len(orderedDefs)+len(siteInsts))
 	for _, inst := range s.instances(&uq) {
-		st := Status{
-			Key:          inst.id,
-			Label:        inst.name,
-			Group:        inst.def.Group,
-			Bucket:       inst.def.Bucket,
-			Provider:     inst.def.ID,
-			Kind:         "provider",
-			Enabled:      inst.enabled,
-			ManualOnly:   inst.def.ManualOnly,
-			Experimental: inst.def.Experimental,
-			ConsoleURL:   inst.def.ConsoleURL,
-			DocsURL:      inst.def.DocsURL,
-			Note:         inst.def.Note,
+		out = append(out, s.catalogStatus(inst, inst.enabled))
+		if !inst.def.MultiInstance {
+			continue
 		}
-		if inst.pc != nil {
-			st.Source = strings.TrimSpace(inst.pc.KeySource)
+		for _, si := range siteInsts {
+			if si.def == inst.def {
+				out = append(out, s.catalogStatus(si, si.enabled))
+			}
 		}
-		out = append(out, st)
 	}
 	return out
 }
@@ -157,6 +156,11 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 			i := i
 			inst := insts[i]
 			switch {
+			case inst.def.MultiInstance:
+				// 站点型平台自身不查询：真实额度按站点在「中转站」分组单独成卡。
+				results[i] = s.catalogStatus(inst, true)
+				results[i].Configured = false
+				results[i].Note = withNote(inst.def.Note, "站点型平台：每个站点单独一张卡片")
 			case inst.def.ManualOnly:
 				results[i] = s.catalogStatus(inst, true)
 				results[i].Configured = false
@@ -184,7 +188,7 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 	}
 
 	snap.Providers = results
-	snap.Sites = s.siteStatuses(&uq)
+	snap.Sites = s.siteStatuses(ctx, &uq)
 	snap.Summary = summarize(results, snap.Sites, uq.AlertPercent)
 	return snap, nil
 }
@@ -197,10 +201,15 @@ func (s *Service) Status(ctx context.Context, id string) (*Status, error) {
 		return nil, ErrNotFound
 	}
 	var st Status
-	if inst.def.ManualOnly {
+	switch {
+	case inst.def.MultiInstance && inst.site == nil:
 		st = s.catalogStatus(inst, true)
 		st.Configured = false
-	} else {
+		st.Note = withNote(inst.def.Note, "站点型平台：请按站点查询")
+	case inst.def.ManualOnly:
+		st = s.catalogStatus(inst, true)
+		st.Configured = false
+	default:
 		st = s.refresh(ctx, inst, uq, true)
 	}
 	return &st, nil
@@ -218,13 +227,20 @@ func (s *Service) ClearCache(id string) {
 }
 
 func (s *Service) catalogStatus(inst instance, enabled bool) Status {
-	return Status{
+	kind := "provider"
+	siteKey := ""
+	if inst.site != nil {
+		kind = "site"
+		siteKey = strings.TrimSpace(inst.site.Key)
+	}
+	st := Status{
 		Key:          inst.id,
 		Label:        inst.name,
 		Group:        inst.def.Group,
 		Bucket:       inst.def.Bucket,
 		Provider:     inst.def.ID,
-		Kind:         "provider",
+		Kind:         kind,
+		SiteKey:      siteKey,
 		Enabled:      enabled && inst.enabled,
 		ManualOnly:   inst.def.ManualOnly,
 		Experimental: inst.def.Experimental,
@@ -232,6 +248,10 @@ func (s *Service) catalogStatus(inst instance, enabled bool) Status {
 		DocsURL:      inst.def.DocsURL,
 		Note:         inst.def.Note,
 	}
+	if inst.pc != nil {
+		st.Source = strings.TrimSpace(inst.pc.KeySource)
+	}
+	return st
 }
 
 func withNote(note, extra string) string {
@@ -296,13 +316,20 @@ func (s *Service) refresh(ctx context.Context, inst instance, uq config.Upstream
 // queryOne 是单个平台的完整链路：凭据解析 → 请求 → 解析；任何异常都收敛成 Status。
 func (s *Service) queryOne(ctx context.Context, inst instance, uq config.UpstreamQuotaConfig) Status {
 	d := inst.def
+	kind := "provider"
+	siteKey := ""
+	if inst.site != nil {
+		kind = "site"
+		siteKey = strings.TrimSpace(inst.site.Key)
+	}
 	st := Status{
 		Key:          inst.id,
 		Label:        inst.name,
 		Group:        d.Group,
 		Bucket:       d.Bucket,
 		Provider:     d.ID,
-		Kind:         "provider",
+		Kind:         kind,
+		SiteKey:      siteKey,
 		Enabled:      true,
 		Experimental: d.Experimental,
 		ManualOnly:   d.ManualOnly,
@@ -315,6 +342,12 @@ func (s *Service) queryOne(ctx context.Context, inst instance, uq config.Upstrea
 	}
 	if d.ManualOnly {
 		st.Configured = false
+		return st
+	}
+	if d.ProfileOnly && inst.pc != nil &&
+		strings.TrimSpace(inst.pc.ProfileSuffix) == "" && strings.TrimSpace(inst.pc.BaseURL) == "" {
+		st.Configured = false
+		st.Error = "先选一个中转站方案（地址与 Key 都从方案来）"
 		return st
 	}
 
@@ -441,30 +474,38 @@ func flatten(st *Status, alertPercent int) {
 	st.Alert = alert
 }
 
-func (s *Service) siteStatuses(uq *config.UpstreamQuotaConfig) []Status {
-	out := make([]Status, 0, len(uq.Sites))
-	for _, site := range uq.Sites {
-		if site == nil {
+// siteStatuses 查询全部站点；未启用的站点只出静态卡片，不发请求。
+func (s *Service) siteStatuses(ctx context.Context, uq *config.UpstreamQuotaConfig) []Status {
+	sites := s.siteInstances(uq)
+	out := make([]Status, len(sites))
+	if !uq.Enabled {
+		for i, inst := range sites {
+			st := s.catalogStatus(inst, false)
+			st.Configured = false
+			st.Error = "上游额度查询未启用"
+			out[i] = st
+		}
+		return out
+	}
+
+	sem := make(chan struct{}, maxParallel)
+	var wg sync.WaitGroup
+	for i := range sites {
+		i := i
+		inst := sites[i]
+		if !inst.enabled {
+			out[i] = s.catalogStatus(inst, true)
 			continue
 		}
-		st := Status{
-			Key:        site.Key,
-			Label:      site.Label,
-			Group:      groupGateway,
-			Bucket:     bucketBalance,
-			Provider:   site.Type,
-			Kind:       "site",
-			Enabled:    site.Enabled,
-			Configured: false,
-			Source:     strings.TrimSpace(site.KeySource),
-			Note:       "站点级额度抓取尚未移植（TODO）",
-			Error:      ErrNotImplemented.Error(),
-		}
-		if st.Label == "" {
-			st.Label = site.Key
-		}
-		out = append(out, st)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			out[i] = s.refresh(ctx, inst, *uq, false)
+		}()
 	}
+	wg.Wait()
 	return out
 }
 
@@ -492,13 +533,23 @@ func summarize(providers, sites []Status, alertPercent int) Summary {
 	}
 	for _, st := range sites {
 		sum.Total++
+		if !st.Enabled {
+			sum.Unconfigured++
+			continue
+		}
 		if st.Configured {
 			sum.Configured++
 		} else {
 			sum.Unconfigured++
+			continue
 		}
 		if st.OK {
 			sum.OK++
+		} else {
+			sum.Failed++
+		}
+		if st.Alert {
+			sum.Alerts++
 		}
 	}
 	return sum
@@ -544,6 +595,10 @@ func Validate(uq config.UpstreamQuotaConfig) error {
 		}
 		if strings.TrimSpace(site.Type) == "" {
 			return fmt.Errorf("站点 %s 缺少 type", site.Key)
+		}
+		d := providerDef(strings.TrimSpace(site.Type))
+		if d == nil || !d.MultiInstance {
+			return fmt.Errorf("站点 %s 的 type 不支持：%s（只支持 sub2api / newapi）", site.Key, site.Type)
 		}
 	}
 	return nil
