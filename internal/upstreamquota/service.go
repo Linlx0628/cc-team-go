@@ -289,6 +289,14 @@ func (s *Service) refreshOrStale(ctx context.Context, inst instance, uq config.U
 		}()
 		return st
 	}
+	if s.flights[inst.id] != nil {
+		// 冷启动/预热正在查这个实例：立即返回占位，让页面先渲染，等下次快照取结果。
+		st := s.catalogStatus(inst, true)
+		st.Configured = false
+		st.Error = "巡检进行中，请稍后刷新"
+		s.mu.Unlock()
+		return st
+	}
 	s.mu.Unlock()
 	return s.refresh(ctx, inst, uq, false)
 }
@@ -333,10 +341,8 @@ func (s *Service) refresh(ctx context.Context, inst instance, uq config.Upstream
 	}
 
 	s.mu.Lock()
-	if ctx.Err() != nil && !st.OK {
-		// 调用方超时取消导致的中断不落缓存，避免把「等待超时」当成平台故障缓存整个 TTL。
-	} else if st.OK || hit == nil {
-		// 失败结果也进入缓存（同一个 TTL），否则冷启动后每次快照都会重新等一轮超时。
+	if st.OK || hit == nil {
+		// 失败/超时结果同样进缓存（同一 TTL）：否则每次快照都会重新等超时。
 		s.cache[inst.id] = &cacheEntry{at: st.UpdatedAt, status: st}
 	} else {
 		// 失败不清空上一次的好数据：面板继续显示旧值并标注 stale。
@@ -544,7 +550,7 @@ func (s *Service) siteStatuses(ctx context.Context, uq *config.UpstreamQuotaConf
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			out[i] = s.refresh(ctx, inst, *uq, false)
+			out[i] = s.refreshOrStale(ctx, inst, *uq)
 		}()
 	}
 	wg.Wait()
