@@ -115,6 +115,18 @@
 补充：`/metrics` 暴露 `cc_team_http_request_bytes_total` / `cc_team_http_response_bytes_total`，可直接对比上线前后出网；
 静态资源 7 天 immutable + 内容哈希，`/assets/*` 二次访问 0 字节；SSE 逐事件 Flush 不攒批。
 
+### SSE 流式场景（`-s`）
+
+同一脚本加 `-s` 用 400 事件的 SSE 响应对比（每事件逐条压缩 + Flush）：
+
+| 指标 | gzip 开 | gzip 关 | 差异 |
+| --- | --- | --- | --- |
+| 出网字节（20 请求） | **79,260 B** | **1,505,520 B** | **-94.7%** |
+| 解码后字节 | 1,505,520 B | 1,505,520 B | 一致 |
+| 吞吐（本地 loopback） | 约 200 rps | 约 200 rps | 基本持平 |
+
+说明：SSE 每个事件独立压缩使压缩率略低于整包 JSON，但仍接近 95%；`net/http` + `Flush` 保证事件不被缓冲，客户端 Node/undici、浏览器 EventSource/fetch 均自动解压。
+
 ## 可复现压测：客户端响应压缩收益（`scripts/bandwidth-test.sh`）
 
 脚本自动起 mock 上游（约 60KB 中文正文）+ 两个本地实例（`proxy.responseGzip` 开/关），各打 30 请求、并发 6，从 `/metrics` 累计出网字节与 `cc-load` 统计对比：

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 带宽对比测试：同一请求在「客户端响应压缩开/关」下的出网字节、吞吐与延迟。
-# 用法：./scripts/bandwidth-test.sh [-n 50] [-c 10]
+# 用法：./scripts/bandwidth-test.sh [-n 50] [-c 10] [-s]  # -s 用 SSE 流式响应
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-N=50; C=10
-while getopts "n:c:" opt; do case "$opt" in n) N=$OPTARG;; c) C=$OPTARG;; *) exit 2;; esac; done
+N=50; C=10; STREAM=0
+while getopts "n:c:s" opt; do case "$opt" in n) N=$OPTARG;; c) C=$OPTARG;; s) STREAM=1;; *) exit 2;; esac; done
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cc-bw.XXXXXX")"
 PIDS=""; LAST_PID=""
 add_pid() { PIDS="$PIDS $1"; LAST_PID="$1"; }
@@ -23,6 +23,28 @@ TEXT = ("带宽测试响应正文。" * 4000)[:60000]
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n) if n else b"{}"
+        try:
+            req = json.loads(raw)
+        except Exception:
+            req = {}
+        if req.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            payload = "带宽测试流式事件 " + "abcdefghij" * 4
+            for i in range(400):
+                ev = {"type": "content_block_delta", "index": 0,
+                      "delta": {"type": "text_delta", "text": payload}}
+                self.wfile.write(("event: content_block_delta\ndata: %s\n\n" % json.dumps(ev, ensure_ascii=False)).encode())
+                self.wfile.flush()
+            self.wfile.write(b'data: {"type":"message_delta","usage":{"output_tokens":400}}\n\n')
+            self.wfile.write(b'data: [DONE]\n\n')
+            self.wfile.flush()
+            return
         body = json.dumps({"id":"msg_mock","type":"message","role":"assistant","model":"big",
             "content":[{"type":"text","text":TEXT}],
             "usage":{"input_tokens":1000,"output_tokens":8000}}).encode()
@@ -81,7 +103,9 @@ measure() { # $1 port $2 gzip
   start_server "$1" "$WORK/cfg-$1.yaml"
   local before after wire decoded out rps
   before=$(curl -s "http://127.0.0.1:$1/metrics" | awk '$1=="cc_team_http_response_bytes_total"{print $2}')
-  out=$("$ROOT/bin/cc-load" -url "http://127.0.0.1:$1/bench/v1/messages" -key jx-bench -model big -n "${N}" -c "${C}" -max-tokens 8)
+  local stream_flag=()
+  [ "$STREAM" = 1 ] && stream_flag=(-stream)
+  out=$("$ROOT/bin/cc-load" -url "http://127.0.0.1:$1/bench/v1/messages" -key jx-bench -model big -n "${N}" -c "${C}" -max-tokens 8 "${stream_flag[@]}")
   after=$(curl -s "http://127.0.0.1:$1/metrics" | awk '$1=="cc_team_http_response_bytes_total"{print $2}')
   wire=$((after - before))
   decoded=$(echo "$out" | awk -F= '/body_bytes_total=/{print $2+0}')
@@ -105,5 +129,4 @@ if n['wire_bytes'] > 0:
     print(f"\n出网节省：{(1 - g['wire_bytes']/n['wire_bytes'])*100:.1f}% "
           f"（{int(n['wire_bytes'])} → {int(g['wire_bytes'])} 字节）")
     print(f"解码后字节：{int(g['decode_bytes'])}（与不压缩一致：{int(n['decode_bytes'])}）")
-PY
 PY
