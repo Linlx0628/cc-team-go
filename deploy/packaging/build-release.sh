@@ -26,6 +26,11 @@ done
 
 cp "$ROOT/deploy/packaging/cc-team.service" "$STAGE/cc-team.service"
 cp "$ROOT/config.example.yaml" "$STAGE/config.example.yaml"
+if [[ -d "$ROOT/web" ]]; then
+  cp -R "$ROOT/web" "$STAGE/web"
+else
+  echo "==> WARNING: web/ missing; run scripts/sync-web.sh before packaging to embed the SPA" >&2
+fi
 cp "$ROOT/deploy/packaging/install.sh" "$STAGE/install.sh"
 chmod +x "$STAGE/install.sh"
 

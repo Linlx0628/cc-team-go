@@ -97,6 +97,10 @@ proxy:
   rateLimitFallbackSeconds: 120
   streamIdleTimeout: 120000
   stickySessionTtlSeconds: 300
+  # 客户端响应压缩（JSON/SSE/静态资源），默认开启。
+  responseGzip: true
+  # 上游请求体 gzip：auto（默认，按方案探测后启用）/ on / off。
+  upstreamRequestGzip: auto
 
 notifier:
   enabled: false

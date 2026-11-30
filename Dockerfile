@@ -19,7 +19,9 @@ FROM alpine:3.22
 RUN addgroup -S cc && adduser -S -G cc cc \
  && apk add --no-cache ca-certificates tzdata
 COPY --from=build /out/cc-team /out/gateway /out/admin /out/worker /out/review-worker /usr/local/bin/
-RUN mkdir -p /var/lib/cc-team/blobs /etc/cc-team \
+# Frontend: run scripts/sync-web.sh before docker build (or mount at runtime).
+COPY web/ /usr/share/cc-team/web/
+RUN mkdir -p /var/lib/cc-team/blobs /etc/cc-team /usr/share/cc-team/web \
  && chown -R cc:cc /var/lib/cc-team
 USER cc
 WORKDIR /var/lib/cc-team

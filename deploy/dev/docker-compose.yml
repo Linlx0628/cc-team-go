@@ -30,6 +30,8 @@ services:
       - "${CC_PORT:-6789}:6789"
     volumes:
       - appdata:/var/lib/cc-team
+      # SPA: run ./scripts/sync-web.sh first (or rebuild the image with web/).
+      - ../../web:/usr/share/cc-team/web:ro
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:6789/health"]
       interval: 10s

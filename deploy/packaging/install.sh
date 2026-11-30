@@ -19,11 +19,18 @@ done
 
 id cc-team >/dev/null 2>&1 || useradd --system --home /var/lib/cc-team --shell /usr/sbin/nologin cc-team
 install -d -o cc-team -g cc-team -m 0750 /var/lib/cc-team /var/lib/cc-team/blobs /etc/cc-team
+install -d -o cc-team -g cc-team -m 0755 /usr/share/cc-team /usr/share/cc-team/web
 
 for bin in cc-team gateway admin worker review-worker; do
   [[ -f "./$bin" ]] && install -m 0755 "./$bin" "/usr/local/bin/$bin"
 done
 install -m 0644 ./cc-team.service /etc/systemd/system/cc-team.service
+if [[ -f ./web/index.html ]]; then
+  cp -a ./web/. /usr/share/cc-team/web/
+  echo "==> installed SPA assets to /usr/share/cc-team/web"
+else
+  echo "==> WARNING: ./web/index.html missing; admin UI will show the not-built page until you copy cc-team-vue/dist" >&2
+fi
 
 if [[ -n "$CONFIG" ]]; then
   install -m 0640 -o root -g cc-team "$CONFIG" /etc/cc-team/config.yaml

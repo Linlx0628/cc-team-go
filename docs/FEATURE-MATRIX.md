@@ -17,7 +17,7 @@
 | 重试（同上游 maxRetries、429 retry-after）、429 跨候选 | ✅ | `policy.go`/`proxy.go` |
 | 三层自愈（tool-pattern→thinking→empty-input） | ✅ | `heal.go`；toolPatternCompat 三态 auto/always/off |
 | 图片桥（多模态别名→文字转述） | ✅ | `internal/visionbridge`：辅助模型路由、sha256 全局缓存 5000 行、预算/失败降级 |
-| 上游 gzip 请求体 | ⚠️ | 默认关闭：2026-10 实测 DeepSeek 对 `Content-Encoding: gzip` 返回 400，仅保留开关 |
+| 上游 gzip 请求体 | ✅ | `auto` 探测：2026-11 实测 GLM/DeepSeek/阿里云 Coding Plan 拒绝 gzip（400）→ 自动回退明文；结论按方案缓存 6h，未知方案保持明文；`gzip_probe.go` |
 | 客户端响应压缩（JSON/SSE 流式 gzip） | ✅ | 实测 `/api/stats` 208KB→33.7KB（-83.9%）、SSE 69KB→5.1KB（-92.6%）、304=0B；`docs/PERFORMANCE.md` |
 | 记账（9 表 + 点数）、异步批量、完成时刻冻结倍率 | ✅ | `internal/store`；积分公式与旧版逐行对齐（policy 测试） |
 | 配额/点数预检（池配额、个人配额、方案点数上限） | ✅ | `internal/policy`；429 体、Retry-After、X-CC-Points-Reset 对齐 |
@@ -69,7 +69,7 @@
 1. **真实公网上游计费联调**：用 mock 上游验证协议/记账/配额；真实 Key 与额度需现场回归。
 2. **真实 Kubernetes 集群**：Helm 仅 lint + render + 本地二进制启动；未做集群安装演练。
 3. **百炼控制台令牌**：一键授权需通过回环地址（本机或 SSH 隧道）；服务器无 AK 时需定期重取令牌。团队版席位数据未迁移（旧版为 OpenAPI 席位查询）。
-4. **上游请求 gzip**：默认关闭（实测被拒），保留开关供自建上游使用。
+4. **上游请求 gzip**：默认 `auto`（探测门控）。探测到拒绝的方案永远走明文；`unknown`（401/403/网络）保持明文并随请求低频复探；可用 `proxy.upstreamRequestGzip`/`profiles.*.requestGzip` 强制 `on/off`。
 5. **Codex compact v2**：已迁移 SSE↔WS 与 compaction 条目翻译；旧版私有条目的少量边角字段未逐字对齐。
 6. **非目标**（评审确认不做）：多管理员/RBAC/OIDC、按组织计费、审计合规导出。
 

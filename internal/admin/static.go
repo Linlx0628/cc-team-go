@@ -44,7 +44,7 @@ func resolveWebDir(explicit string) string {
 	if v := strings.TrimSpace(os.Getenv("CC_WEB_DIR")); v != "" {
 		return v
 	}
-	for _, dir := range []string{"web", "../cc-team-vue/dist", "dist", "../web"} {
+	for _, dir := range []string{"web", "../cc-team-vue/dist", "dist", "../web", "/usr/share/cc-team/web", "/var/lib/cc-team/web"} {
 		if fi, err := os.Stat(filepath.Join(dir, "index.html")); err == nil && !fi.IsDir() {
 			return dir
 		}

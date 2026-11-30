@@ -77,7 +77,7 @@ cd ../cc-team-vue && pnpm install && pnpm dev   # 代理 /api /v1 /health /mcp /
 
 - 客户端响应默认 gzip（`proxy.responseGzip`，也可 `CC_PROXY_RESPONSE_GZIP=false`）：控制面 JSON、静态资源、`/v1` JSON 与 **SSE**（逐事件 flush）；GET JSON 带 ETag，轮询命中 304 不重传。实测 `/api/stats` 208KB→33.7KB、SSE 69KB→5.1KB。
 - 静态资源构建时预压缩 + 7 天 immutable；上游连接池 HTTP/2、`MaxIdleConns 200 / per-host 50`。
-- 上游请求体压缩实测被 DeepSeek 等拒绝（400），默认不启用。
+- 上游请求体压缩：`proxy.upstreamRequestGzip` 默认 `auto`。首次按方案后台探测（gzip 的 `max_tokens=1` ping）；被拒（GLM/DeepSeek/Coding Plan 实测 400）自动回退明文并缓存 6h，未知方案不阻塞、不发压缩请求。`profiles.<name>.requestGzip` 可覆盖为 `on/off`。
 - 诊断、量化结果与反代建议见 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)。
 
 健康检查：`GET /health`（活）、`GET /readyz`（DB 就绪）、`GET /metrics`（Prometheus 文本）。

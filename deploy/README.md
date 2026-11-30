@@ -47,4 +47,21 @@ sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 
 ## 前端
 
-前端源码在独立仓库 `cc-team-vue`，构建产物 `dist/` 由 `admin` 进程托管（`server.webDir`，默认 `../cc-team-vue/dist`；发布镜像中已嵌入）。
+前端源码在独立仓库 `cc-team-vue`。构建产物由 `admin` 进程托管，查找顺序：
+
+1. 显式 `CC_WEB_DIR`
+2. `./web`（仓库约定目录）
+3. `../cc-team-vue/dist`、`dist`、`../web`
+4. `/usr/share/cc-team/web`、`/var/lib/cc-team/web`（容器/发行包安装路径）
+
+**打包前必须先同步 SPA**，否则管理后台只显示「前端未构建」页：
+
+```bash
+./scripts/sync-web.sh          # 构建 ../cc-team-vue 并复制到 web/
+# 或：./scripts/sync-web.sh /path/to/cc-team-vue/dist
+docker build -t cc-team:latest .  
+```
+
+- Docker/Compose：镜像会 `COPY web/` 到 `/usr/share/cc-team/web`；compose 同时把 `../../web` 只读挂载进去，方便不重建镜像更新前端。
+- Helm：用带 `web/` 的镜像构建（或把 dist 打进自有基础镜像）；`/usr/share/cc-team/web` 在持久卷之外，不会被 PVC 覆盖。
+- systemd/发行包：`build-release.sh` 会把 `web/` 打进 tar 包，`install.sh` 安装到 `/usr/share/cc-team/web`。

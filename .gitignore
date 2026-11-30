@@ -24,3 +24,7 @@
 
 # local review workspace
 /code-review-workspaces/
+
+# frontend build output copied by scripts/sync-web.sh (only README is tracked)
+/web/*
+!/web/README.md

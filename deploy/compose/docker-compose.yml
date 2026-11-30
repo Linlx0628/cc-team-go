@@ -87,6 +87,8 @@ services:
       - "${CC_PORT:-6789}:6789"
     volumes:
       - appdata:/var/lib/cc-team
+      # SPA: run ./scripts/sync-web.sh first, or drop this mount and rebuild the image.
+      - ../../web:/usr/share/cc-team/web:ro
     # Optional: mount a full YAML config instead of (or on top of) env vars:
     #   - ./config.yaml:/etc/cc-team/config.yaml:ro
     # command: ["/usr/local/bin/cc-team", "-config", "/etc/cc-team/config.yaml"]
