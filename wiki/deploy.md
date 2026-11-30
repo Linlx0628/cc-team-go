@@ -55,7 +55,7 @@ environment:
   CC_LOG_FORMAT: json
 ```
 
-> ⚠️ 注意：`applyEnv` 只识别「环境变量」一节里列出的 11 个变量。compose 示例中出现的 `CC_ADMIN_USERNAME`、`CC_BLOB_S3_*` **不会生效**——管理员用户名与 S3 凭据请写进 `config.yaml`。
+> ⚠️ 注意：`applyEnv` 只识别「环境变量」一节列出的变量。`CC_ADMIN_USERNAME`、`CC_BLOB_S3_ENDPOINT/BUCKET/ACCESS_KEY/SECRET_KEY/REGION/FORCE_PATH_STYLE` 已在 v2 生效（见下表），但更推荐把 S3 凭据放进 `config.yaml` 或 secrets。
 
 ### 3. 拆分角色
 
@@ -182,7 +182,11 @@ sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 | `CC_DB_DRIVER` / `CC_DB_DSN` | 数据库驱动与 DSN |
 | `CC_REDIS_URL` | Redis 地址（给 `state=redis` 用） |
 | `CC_STATE_DRIVER` | `memory` / `redis` |
-| `CC_BLOB_DRIVER` / `CC_BLOB_FS_DIR` | 对象存储驱动与本地目录 |
+| `CC_BLOB_DRIVER` | `fs` / `s3` / `memory` |
+| `CC_BLOB_FS_DIR` | 本地对象存储根目录（默认 `./data/blobs`） |
+| `CC_BLOB_S3_ENDPOINT` / `CC_BLOB_S3_BUCKET` / `CC_BLOB_S3_ACCESS_KEY` / `CC_BLOB_S3_SECRET_KEY` / `CC_BLOB_S3_REGION` / `CC_BLOB_S3_FORCE_PATH_STYLE` | S3/MinIO/OSS 等对象存储配置 |
+| `CC_ADMIN_USERNAME` | 管理员用户名（默认 `admin`） |
+| `CC_PROXY_RESPONSE_GZIP` | `true`/`false`，客户端响应 gzip 开关（默认 true） |
 | `CC_LOG_LEVEL` / `CC_LOG_FORMAT` | 日志级别 / 格式 |
 
 运行时附加（由具体角色读取，不写进 `applyEnv`）：

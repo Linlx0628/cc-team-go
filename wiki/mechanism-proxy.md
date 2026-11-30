@@ -16,10 +16,10 @@
 | 流式空闲超时 | `proxy.streamIdleTimeout` | 120,000ms | ⚠️ **无 UI** | 流内多久没数据判死，0 = 关闭 |
 | 粘性会话 TTL | `proxy.stickySessionTtlSeconds` | 300s | ⚠️ **无 UI** | 0 = 关闭 |
 | 限流回退秒数 | `proxy.rateLimitFallbackSeconds` | 120 | ⚠️ **无 UI** | 上游 429 无恢复信息时的兜底窗口 |
-| 上游请求压缩 | 内置（无配置项） | 自动 | — | 请求体 ≥4KB 且压缩后更小才发 gzip（`BestSpeed`）；命中编码拒绝指纹自动明文重发并停用该方案 6 小时（见[上游请求体压缩](#上游请求体压缩)） |
+| 上游请求压缩 | 内置（默认关闭） | 关闭 | — | 实测 DeepSeek 等上游拒绝 gzip 请求体（400），默认不发压缩；详见[上游请求体压缩](#上游请求体压缩) |
 | 上传预算次数（预留） | `proxy.uploadBudgetAttempts` | 8 | — | Go 版保留配置项，计数尚未接入（见[单请求上传预算](#单请求上传预算)） |
 | 上传预算倍数（预留） | `proxy.uploadBudgetBytesMult` | 4 | — | 同上 |
-| 面板 API 压缩 | 内置 | 自动 | — | 请求带 `Accept-Encoding: gzip` 时，`/api/*`、`/wiki/`、SPA 静态资源自动 gzip；`/v1/*` 的 SSE/WS 不压缩 |
+| 客户端响应压缩 | `proxy.responseGzip` / `CC_PROXY_RESPONSE_GZIP` | 开启 | — | `/api/*`、SPA、`/v1/*` JSON 与 **SSE** 均按客户端 `Accept-Encoding` gzip；静态资源预压缩；GET JSON 带 ETag/304 |
 
 > ⚠️ 「无 UI」字段设置页没有输入框，**必须手改 `config.yaml`**；经设置页保存配置会热切换到新配置，直接改文件需重启进程。`retry429Mode` 在 Go 版没有配置入口（Deps 字段预留，恒按指数退避）。
 
@@ -68,41 +68,22 @@ attempt = 0 .. maxRetries:
 | IP 限流 | 120 次/分钟（`proxy.ipRateLimitPerMinute`，可配；代码默认 120） | 同上滚动窗口 | 429，Retry-After: 60 |
 | 登录尝试 | 5 次失败锁 15 分钟 | 针对后台登录接口 | 锁定期拒绝 |
 
-## 面板响应压缩
+## 客户端响应压缩（下行）
 
-Go 版的面板是 **SPA + JSON API**，服务端不再渲染整页 HTML，也**没有内置 gzip 中间件**：`/api/*` JSON 与静态资源都按原字节返回。
+Go 版**内置**，无需再依赖反向代理：
 
-需要压缩请在**前置反向代理**开启（nginx）：
-
-```nginx
-gzip on;
-gzip_types application/json application/javascript text/css text/plain;
-gzip_min_length 1024;
-```
-
-> ⚠️ SSE 流式响应不能压缩；`index.html` 保持不缓存 + ETag，hash 静态资源由反代按 `Cache-Control` 缓存。
-> ⚠️ 压缩不减少前端渲染与 DOM 开销：成员数 × 方案数仍受浏览器性能限制。
+- 开关：`proxy.responseGzip`，默认 `true`；也可用环境变量 `CC_PROXY_RESPONSE_GZIP=false` 关闭。
+- 控制面：`/api/*`、`/wiki/`、`/metrics`、`/readyz` 等 JSON/文本响应，客户端带 `Accept-Encoding: gzip` 且正文 ≥512B 时用 `BestSpeed` gzip，并加 `Vary: Accept-Encoding`。
+- 数据面：非流式 JSON 同样压缩；**SSE 也压缩**——按事件写入独立 gzip 流，每个事件 `Flush`，首字延迟不变；`text/event-stream` 不设 `Content-Length`（chunked），Node/undici、浏览器 fetch、Rust reqwest 都会自动解压。上游本身返回压缩内容而客户端不接受时，网关按 identity 转发。
+- 静态资源：构建产物预生成 `.gz` 侧车，命中 `Accept-Encoding` 直接返回；`Cache-Control: public, max-age=604800, immutable` + `Vary`。
+- ETag/304：GET JSON 生成弱 ETag，`If-None-Match` 命中返回 304（0 字节）。列表排序做了确定性处理，避免「看着没变但 ETag 变了」导致永远 200。
+- 实测收益（同一账号、同一份数据）：`/api/stats` 208,346B → 33,570B（-83.9%）；mock SSE 400 事件 69,166B → 5,137B；`/api/stats` 第二次轮询命中 304，0 字节。
 
 ## 上游请求体压缩
 
-**为什么**：Claude Code / Codex 是「整段对话重放」协议——每一轮都把完整上下文（几百 KB～几 MB）重新发上游，这是本网关**出网带宽的大头**（约占 2/3 以上）。JSON 文本 gzip 压缩比 4~6x，开启后同一流量只出网 1/4~1/6。
+**实测结论：默认不启用。** 我们用最小请求直接探测了真实上游（DeepSeek Anthropic 端点）：明文 JSON 返回 200，同 body gzip + `Content-Encoding: gzip` 返回 **400** `Failed to parse the request body as JSON`。主流兼容 Anthropic 协议的网关普遍不解压请求体；旧版的「机会压缩 + 失败明文重发」会引入双请求与延迟抖动，收益不稳定，因此新版不启用，也不提供相关配置项。
 
-**怎么压缩**：Go 版是**内置的机会压缩**——在发往上游的最后一刻评估请求体，只有「请求体 ≥ 4KB 且 gzip 后确实更小」才压缩并附 `content-encoding: gzip`（`BestSpeed` 级别）。压缩发生在**自愈重发、图片桥接改写、工具 pattern 剔除之后**，改写过的 body 每次重新评估。
-
-**开关**：Go 版**没有** `proxy.upstreamRequestGzip` / `proxy.upstreamGzipLevel` / `proxy.upstreamGzipMinBytes` / `profiles.<名称>.requestGzip` 这些配置项——压缩始终按上述机会策略自动进行，无法手动关闭或调整级别。
-
-**自动降级**（真实流量撞上不支持的端点时）：
-
-```text
-上游返回 400 / 415 / 422 且正文命中编码拒绝指纹:
-  → 同一请求自动重发一次明文（客户端无感）
-  → 该方案停用压缩 6 小时（状态存 Redis/内存共享状态，多实例一致）
-  → 6 小时后自动重新尝试压缩
-```
-
-旧版的「启动 45s 探测 ping / 三层降级 / gzState 内存状态」在 Go 版**没有迁移**：不再发探针请求，改为首次真实冲突时自适应。
-
-**误判说明**：客户端自身 malformed-JSON 的 400 也可能命中指纹——明文重发一次仍 400 照常回给客户端，无害；同一方案连续命中才会停用压缩 6 小时。
+如未来某个自建/明确支持 gzip 请求体的上游需要开启，可在出站前按 host 白名单加：16KB 阈值、400 回退一次、按上游粘性禁用 6 小时；默认关闭。
 
 ## 单请求上传预算
 

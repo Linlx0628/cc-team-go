@@ -237,3 +237,19 @@
 | `profileDailyModels`（按方案 / 按模型×方案维度，`?section=profile-daily-models`） | **无下界，恒全史** | 服务端不分窗口取数；返回的表里带 `date`，由前端按当前图表窗口**在本地过滤**，所以窗口口径与其它图一致，默认同样只画最近 30 个桶 |
 
 > ⚠️ 直接调 `/api/stats` 的第三方脚本：不带 `?start=` 时 `dailyModels`/`dailyClients` 只回年内数据，要更早的历史请显式传 `start`。
+
+## 出网字节与压缩指标（/metrics）
+
+`GET /metrics` 暴露 Prometheus 文本指标，其中两组与带宽直接相关：
+
+| 指标 | 含义 |
+| --- | --- |
+| `cc_team_http_request_bytes_total` | 客户端 → 网关的请求体字节累计 |
+| `cc_team_http_response_bytes_total` | 网关 → 客户端**实际写出**的响应字节累计（压缩后） |
+| `cc_team_http_requests_total` / `cc_team_http_errors_total` | 请求数 / 错误数 |
+| `cc_team_http_in_flight` | 当前在途 HTTP 请求 |
+| `cc_team_upstream_requests_total` | 转发到上游的请求数 |
+
+配合网关日志里的 `in/out` 字段（每条代理请求）可区分「客户端出网」与「上游出网」。做带宽对比时建议：同一账号、同一数据，分别用 `curl -H 'Accept-Encoding: identity'` 与 `curl --compressed -H 'If-None-Match: <etag>'` 请求 `/api/stats`，对比 body 字节与 304。
+
+参考实测（2026-11-30，迁库后的真实数据）：`/api/stats` 全量 identity 208,346B、gzip 33,570B（-83.9%）；`?section=profiles` gzip 5,741B；第二次轮询命中 ETag → 304、0B；mock SSE 400 个事件 69,166B → 5,137B（-92.6%）。
