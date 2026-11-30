@@ -161,7 +161,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	data["profiles"] = listProfilesData(cfg)
 	data["profileSummaries"] = s.profileSummaries(r.Context(), cfg, now)
-	data["modelRateBoard"] = modelRateBoard(cfg, now)
+	data["modelRateBoard"] = s.modelRateBoard(r.Context(), cfg, now)
 	hm, err := s.hourlyModels(r.Context(), suffixFilter, hourlyChartFloor(now))
 	if err != nil {
 		s.log.Warn("stats hourly models", "err", err)
@@ -932,7 +932,7 @@ func listProfilesData(cfg *config.Config) []map[string]any {
 
 // modelRateBoard lists every model reachable through aliases/rate tables with
 // its peak and off-peak quota rate.
-func modelRateBoard(cfg *config.Config, now time.Time) []map[string]any {
+func (s *Server) modelRateBoard(ctx context.Context, cfg *config.Config, now time.Time) []map[string]any {
 	type row struct {
 		peak, offPeak float64
 		profiles      []string
@@ -988,17 +988,106 @@ func modelRateBoard(cfg *config.Config, now time.Time) []map[string]any {
 		models = append(models, m)
 	}
 	sort.Strings(models)
+	// Today's usage per model (raw/weighted/requests) from the model wide table.
+	todayRaw := map[string]int64{}
+	todayWeighted := map[string]int64{}
+	todayRequests := map[string]int64{}
+	if rows, err := s.db.QueryContext(ctx, s.d.Rebind(
+		`SELECT model, SUM(input_tokens + output_tokens), SUM(weighted_tokens), SUM(requests) FROM usage_daily_model WHERE date = ? GROUP BY model`), biztime.Date(now)); err == nil {
+		for rows.Next() {
+			var model string
+			var raw, weighted, reqs int64
+			if rows.Scan(&model, &raw, &weighted, &reqs) == nil {
+				todayRaw[model], todayWeighted[model], todayRequests[model] = raw, weighted, reqs
+			}
+		}
+		rows.Close()
+	}
 	out := make([]map[string]any, 0, len(models))
 	for _, m := range models {
 		r := seen[m]
+		peakRate, _ := quota.Rate(firstProfileForModel(cfg, m), m, now, nil)
+		rows := make([]map[string]any, 0, len(r.profiles))
+		pointPeak := float64(0)
+		pointOffPeak := float64(0)
+		pointConfigured := false
+		for _, p := range cfg.Profiles {
+			if p == nil || !profileHasModel(p, m) {
+				continue
+			}
+			pr := map[string]any{
+				"profile":  profileName(p),
+				"suffix":   profileSuffix(p),
+				"protocol": string(p.Protocol),
+				"rate":     peakRate,
+				"peak":     r.peak,
+				"offPeak":  r.offPeak,
+			}
+			if rate, ok := p.PointModelRates[m]; ok {
+				pr["pointPeak"] = rate.Peak
+				pr["pointOffPeak"] = rate.OffPeak
+				pr["pointCustom"] = true
+				pointConfigured = true
+				if rate.Peak > pointPeak {
+					pointPeak = rate.Peak
+				}
+				if rate.OffPeak > pointOffPeak {
+					pointOffPeak = rate.OffPeak
+				}
+			} else {
+				pr["pointPeak"] = p.PointPeakRate
+				pr["pointOffPeak"] = p.PointOffPeakRate
+				pr["pointCustom"] = false
+			}
+			pr["planPointsFactor"] = p.PointsBillingFactor
+			pr["todayRequests"] = int64(0)
+			rows = append(rows, pr)
+		}
 		out = append(out, map[string]any{
-			"model":    m,
-			"peak":     r.peak,
-			"offPeak":  r.offPeak,
-			"profiles": r.profiles,
+			"model":           m,
+			"peak":            r.peak,
+			"offPeak":         r.offPeak,
+			"rate":            peakRate,
+			"profiles":        r.profiles,
+			"profileRows":     rows,
+			"pointPeak":       pointPeak,
+			"pointOffPeak":    pointOffPeak,
+			"pointConfigured": pointConfigured,
+			"todayRaw":        todayRaw[m],
+			"todayWeighted":   todayWeighted[m],
+			"todayRequests":   todayRequests[m],
 		})
 	}
 	return out
+}
+
+func firstProfileForModel(cfg *config.Config, model string) *config.Profile {
+	for _, p := range cfg.Profiles {
+		if p != nil && profileHasModel(p, model) {
+			return p
+		}
+	}
+	return &config.Profile{}
+}
+
+func profileHasModel(p *config.Profile, model string) bool {
+	for _, m := range p.AllowedModels {
+		if m == model {
+			return true
+		}
+	}
+	for _, m := range p.ModelAliases {
+		if m == model {
+			return true
+		}
+	}
+	if _, ok := p.ModelQuotaRates[model]; ok {
+		return true
+	}
+	if _, ok := p.PointModelRates[model]; ok {
+		return true
+	}
+	return false
 }
 
 func maxInt64(a, b int64) int64 {
