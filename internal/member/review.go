@@ -58,6 +58,7 @@ func (s *Server) reviewSection(ctx context.Context, cfg *config.Config, m *membe
 		"repoCount": len(repoIDs),
 		"items":     []any{},
 		"unread":    0,
+		"pending":   0,
 	}
 	if !out["available"].(bool) {
 		return out
@@ -78,6 +79,9 @@ func (s *Server) reviewSection(ctx context.Context, cfg *config.Config, m *membe
 			unread++
 		}
 		items = append(items, reviewRunPayload(r))
+	}
+	if pending, err := s.reviewPendingCount(ctx, repoIDs); err == nil {
+		out["pending"] = pending
 	}
 	out["items"] = items
 	out["unread"] = unread

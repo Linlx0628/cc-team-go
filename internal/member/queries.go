@@ -659,6 +659,24 @@ func (s *Server) reviewRunDetail(ctx context.Context, repoIDs []string, id int64
 	return r, comments, true, nil
 }
 
+// reviewPendingCount is the sidebar badge numerator: unresolved runs that carry
+// at least one comment. Legacy used the same口径 (pendingFindings) so the badge
+// only goes away after the member marks the run resolved.
+func (s *Server) reviewPendingCount(ctx context.Context, repoIDs []string) (int64, error) {
+	if len(repoIDs) == 0 {
+		return 0, nil
+	}
+	ph, args := inClause(repoIDs)
+	q := `SELECT COUNT(*) FROM code_review_runs
+		WHERE repo_id IN (` + ph + `) AND status NOT IN ('failed','timeout','canceled')
+		AND COALESCE(comments_count,0) > 0 AND COALESCE(resolved,0) = 0`
+	var n int64
+	if err := s.st.DB.QueryRowContext(ctx, s.rebind(q), args...).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 func (s *Server) reviewComments(ctx context.Context, runID int64, limit int) ([]reviewCommentRow, error) {
 	q := `SELECT id, idx, path, COALESCE(start_line,0), COALESCE(end_line,0), COALESCE(content,''),
 		COALESCE(existing_code,''), COALESCE(suggestion_code,''), COALESCE(thinking,''),
