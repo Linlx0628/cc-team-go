@@ -164,3 +164,10 @@
 | `errors` | 52 B | 52 B（低于压缩阈值不压） | -99.8% |
 
 带 `If-None-Match` 的轮询返回 `304`、0 字节（ETag 由响应内容计算，`generatedAt` 等易变字段已剔除）。前端只在页面可见时轮询（`document.hidden`），隐藏立即停止，进一步降低出网。
+
+## 连接层与负载均衡（实测摘要）
+
+- nginx 终止 TLS 并启用 HTTP/2，后端保持 HTTP/1.1 keepalive（`proxy_http_version 1.1` + `Connection ""`），实测 120 请求/并发 6 分发 58/63、474 rps、p50 7ms（mock 上游），详见 `LB-TEST.md`。
+- SSE 经 nginx（`proxy_buffering off`）与 HTTP/2 仍逐事件透传：线缆 5,137B / 解码 69,166B / 402 事件 / `[DONE]`。
+- 双实例共享 Redis 限流：150 请求全局放行 60、429 90，说明 LB 无需 sticky；`/metrics` 可按实例观察字节与在途。
+- 控制面按 section 取数：`/api/stats?section=users|detail|profiles|rates|clients` 比全量小 1 个数量级（示例 208KB→1.9–11KB），配合 `If-None-Match` 304 可进一步降为 0 字节。

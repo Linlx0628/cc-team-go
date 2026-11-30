@@ -148,12 +148,13 @@ image_bridge_cache 缓存 + 失败降级）/gzip 降级/并发采样）、记账
 export_jobs）、方案单模型消耗归因（`/api/plan-model-analysis`）、数据管理（导入预览/应用/清空/导出/
 统计清理/运维动作）、排行榜 7 维（质量/行数/效率已接 production 指标）、
 会话/半小时/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
-metrics/readyz、golden fixtures 回放（14 例）、端到端 HTTP 冒烟（121 项，`scripts/e2e.sh`）。
+metrics/readyz、访问日志采样（`log.requestSampleRate`）、golden fixtures 回放（14 例）、
+端到端 HTTP 冒烟（SQLite 125 项 / PostgreSQL 132 项，`scripts/e2e.sh`）、多实例 nginx 负载均衡
+（HTTP/1.1 与 HTTPS+HTTP/2 均实测，见 `docs/LB-TEST.md`）、客户端响应压缩/ETag（见 `docs/PERFORMANCE.md`）。
 
 压测基线（mock 上游、本机）：非流式 3,000 请求 / 并发 300 → 0 失败、24,642 rps、
 p50 11ms / p95 17ms / p99 22ms；SSE 1,200 请求 / 并发 120 → 0 失败、12,987 rps。
 详见 `docs/VALIDATION.md`。
 
 后续：真实上游/长时 soak 验证、Helm chart 完整化、对象存储 S3 端到端联调、以及 wiki NOTES 中
-明确标注「未迁移」的旧版本机能力（百炼控制台一键授权、本机凭据读取、Codex compact v2 私有条目翻译、
-上传预算、面板 gzip、秒级并发内存环等）。
+明确标注「未迁移」的旧版本机能力（百炼控制台一键授权、本机凭据读取、会话标题本机文件读取等）。
