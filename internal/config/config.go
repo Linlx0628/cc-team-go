@@ -144,6 +144,8 @@ type AdminConfig struct {
 type LogConfig struct {
 	Level  string `yaml:"level" json:"level"`
 	Format string `yaml:"format" json:"format"` // json | text
+	// RequestSampleRate 控制访问日志采样率（0–1，0 表示关闭）。默认关闭以免高频写放大。
+	RequestSampleRate float64 `yaml:"requestSampleRate" json:"requestSampleRate"`
 }
 
 // SlogLevel maps the configured level to slog.Level.
@@ -594,6 +596,12 @@ func (c *Config) applyDefaults() {
 	if c.Log.Format == "" {
 		c.Log.Format = "json"
 	}
+	if c.Log.RequestSampleRate < 0 {
+		c.Log.RequestSampleRate = 0
+	}
+	if c.Log.RequestSampleRate > 1 {
+		c.Log.RequestSampleRate = 1
+	}
 
 	if c.Proxy.Timeout <= 0 {
 		c.Proxy.Timeout = 180000
@@ -834,6 +842,11 @@ func (c *Config) applyEnv() {
 	}
 	if v := os.Getenv("CC_LOG_FORMAT"); v != "" {
 		c.Log.Format = v
+	}
+	if v := os.Getenv("CC_LOG_REQUEST_SAMPLE_RATE"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			c.Log.RequestSampleRate = f
+		}
 	}
 }
 

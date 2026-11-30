@@ -69,6 +69,9 @@ admin:
 log:
   level: info   # debug | info | warn | error
   format: json  # json | text
+  # 访问日志采样率（0–1，默认 0 关闭）。高流量部署建议 0.01–0.1，
+  # 输出字段 method/path/status/bytes/ms/ip，便于排障又不放大日志写盘。
+  requestSampleRate: 0
 
 # ---------------------------------------------------------------------------
 # Legacy runtime data. The sections below are managed by the admin UI; they

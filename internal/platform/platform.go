@@ -45,6 +45,8 @@ type Hooks struct {
 	Mount      func(mux *http.ServeMux)
 	Background func(ctx context.Context) error
 	Ready      func() error
+	// Wrap optionally wraps the final handler (access logs, trace, etc.).
+	Wrap func(http.Handler) http.Handler
 }
 
 // Main is the shared command-line bootstrap used by every entry point.
@@ -110,9 +112,13 @@ func RunRole(cfg *config.Config, role Role, hooks Hooks) error {
 		hooks.Mount(mux)
 	}
 
+	var handler http.Handler = mux
+	if hooks.Wrap != nil {
+		handler = hooks.Wrap(handler)
+	}
 	srv := &http.Server{
 		Addr:              cfg.Server.Listen,
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: time.Duration(cfg.Server.ReadHeaderTimeoutSeconds) * time.Second,
 		IdleTimeout:       time.Duration(cfg.Server.IdleTimeoutSeconds) * time.Second,
 	}
