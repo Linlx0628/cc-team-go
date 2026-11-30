@@ -108,6 +108,12 @@ func (s *Server) settingsView(cfg *config.Config) map[string]any {
 		profiles[name] = profileView(name, p)
 	}
 
+	// 额度池在设置页需要「方案引用数」，与 GET /api/quota-pools 使用同一视图。
+	quotaPools := make(map[string]any, len(cfg.QuotaPools))
+	for _, name := range sortedKeys(cfg.QuotaPools) {
+		quotaPools[name] = s.quotaPoolView(cfg, name, cfg.QuotaPools[name])
+	}
+
 	return map[string]any{
 		"ok":                    true,
 		"authDisabled":          s.auth.AuthDisabled(),
@@ -116,7 +122,7 @@ func (s *Server) settingsView(cfg *config.Config) map[string]any {
 		"settings":              settings,
 		"profiles":              profiles,
 		"users":                 toAny(cfg.Users),
-		"quotaPools":            toAny(cfg.QuotaPools),
+		"quotaPools":            quotaPools,
 		"defaultProfileGroup":   cfg.DefaultProfileGroup,
 		"responsesProfileGroup": cfg.ResponsesProfileGroup,
 		"profilePointLimits":    toAny(cfg.ProfilePointLimits),
