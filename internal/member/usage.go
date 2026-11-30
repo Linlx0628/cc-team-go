@@ -123,6 +123,9 @@ func (s *Server) handleMyUsage(w http.ResponseWriter, r *http.Request) {
 			"reason":    "产出画像依赖产出事件表迁移，当前版本暂未开放",
 		}
 	}
+	for k, v := range s.compatExtras(ctx, cfg, m) {
+		payload[k] = v
+	}
 	writeJSON(w, http.StatusOK, payload)
 }
 

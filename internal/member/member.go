@@ -356,12 +356,12 @@ func (s *Server) quotaView(ctx context.Context, cfg *config.Config, m *memberSes
 		}
 		out.Pools = append(out.Pools, pq)
 	}
-	if out.Unlimited && len(out.Pools) == 0 {
+	if out.Unlimited {
+		// Legacy contract: once any pool is unlimited the aggregate collapses to
+		// limit=0/remaining=0/unlimited=true; the per-pool rows keep real numbers.
 		out.Limit = 0
-	} else if out.Unlimited {
-		// Keep the limited pools' numbers but treat the aggregate as unlimited.
-		out.Limit = limit
 		out.Used = used
+		out.Remaining = 0
 	} else {
 		out.Limit = limit
 		out.Used = used
