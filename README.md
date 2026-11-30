@@ -72,6 +72,14 @@ cd ../cc-team-vue && pnpm install && pnpm dev   # 代理 /api /v1 /health /mcp /
 - **deb/rpm 发行包**：`deploy/packaging/build-release.sh`（按角色/架构产出 tar.gz）
 - **K8s**：`deploy/helm/`（占位，按角色拆 Deployment）
 
+
+### 出网带宽与压缩
+
+- 客户端响应默认 gzip（`proxy.responseGzip`，也可 `CC_PROXY_RESPONSE_GZIP=false`）：控制面 JSON、静态资源、`/v1` JSON 与 **SSE**（逐事件 flush）；GET JSON 带 ETag，轮询命中 304 不重传。实测 `/api/stats` 208KB→33.7KB、SSE 69KB→5.1KB。
+- 静态资源构建时预压缩 + 7 天 immutable；上游连接池 HTTP/2、`MaxIdleConns 200 / per-host 50`。
+- 上游请求体压缩实测被 DeepSeek 等拒绝（400），默认不启用。
+- 诊断、量化结果与反代建议见 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)。
+
 健康检查：`GET /health`（活）、`GET /readyz`（DB 就绪）、`GET /metrics`（Prometheus 文本）。
 优雅退出等待后台任务与记账批次落库；建议 `TimeoutStopSec=45`。
 
