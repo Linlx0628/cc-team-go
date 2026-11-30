@@ -69,3 +69,22 @@ docker run -d --name cc-lb-nginx -p 127.0.0.1:6890:80 \
 - 共享限流由 Redis 生效，**LB 无需 sticky session**；
 - nginx 关闭 buffering 后 SSE 逐事件透传、gzip 正常；
 - 两台实例 `/metrics` 的请求/响应字节分别累计，可做容量观测。
+
+## HTTPS + HTTP/2 真 LB 实测（2026-11-30）
+
+同一 nginx（`listen 8443 ssl; http2 on;`，自签证书）终止 TLS，向上游仍用 HTTP/1.1 keepalive；配置见 `deploy/proxy/nginx-http2.conf`。`cc-load` 增加 `-insecure`（自签证书场景）。
+
+```bash
+./bin/cc-load -url https://127.0.0.1:8443/v1/messages -insecure \
+  -key jx-lb -profile glm -model glm-5 -n 120 -c 6
+```
+
+| 指标 | 数值 |
+|---|---|
+| 协议 | HTTP/2（`curl --http2` 返回 `HTTP/2 200`） |
+| 120 请求 / 并发 6 | 成功 60、429 60（共享限流 60/min 生效） |
+| nginx 分发 | 6881 × 58 / 6882 × 63 |
+| 吞吐 | 474.5 rps（mock 上游），p50 7ms / p95 37ms / p99 51ms |
+| SSE over h2（gzip） | 线缆 **5,137B**，解码 **69,166B** / 402 事件 / `[DONE]`，`content-encoding: gzip` |
+
+结论：HTTP/2 终止于 LB、复用单连接即可；后端保持 HTTP/1.1 keepalive，SSE 仍逐事件透传并压缩。生产如需端到端 h2，应只终止在 LB（后端保持 h1.1）。

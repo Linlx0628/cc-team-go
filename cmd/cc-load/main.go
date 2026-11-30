@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"io"
@@ -36,6 +37,7 @@ func main() {
 	maxTokens := flag.Int("max-tokens", 16, "max tokens per response")
 	timeout := flag.Duration("timeout", 120*time.Second, "per-request timeout")
 	noGzip := flag.Bool("no-gzip", false, "disable transparent gzip (send no Accept-Encoding) for bandwidth comparison")
+	insecure := flag.Bool("insecure", false, "skip TLS certificate verification (self-signed LB certs)")
 	flag.Parse()
 	if *key == "" {
 		fmt.Fprintln(os.Stderr, "missing -key")
@@ -60,6 +62,9 @@ func main() {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = *noGzip
 	transport.ForceAttemptHTTP2 = true
+	if *insecure {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test-only flag
+	}
 	client := &http.Client{Timeout: *timeout, Transport: transport}
 	results := make([]result, *requests)
 	jobs := make(chan int)
