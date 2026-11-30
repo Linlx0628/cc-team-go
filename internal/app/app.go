@@ -132,6 +132,15 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Logger:     log,
 	})
 
+	// 预热上游额度快照：冷启动时首次查询需要访问各平台，放到后台避免首个页面长时间等待。
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if _, err := a.Quota.Snapshot(ctx); err != nil {
+			log.Warn("upstream quota warmup", "err", err)
+		}
+	}()
+
 	eng := policy.New(func() *config.Config { return mgr.Current() }, a.Store, log)
 	a.Vision = visionbridge.New(func() *config.Config { return mgr.Current() }, sqlDB, a.Dialect, log)
 	if dir := resolveWikiDir(); dir != "" {
