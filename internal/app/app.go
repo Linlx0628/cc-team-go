@@ -69,6 +69,7 @@ type App struct {
 	Produce *production.Service
 	Notify  *notifier.Notifier
 	Vision  *visionbridge.Service
+	Wiki    http.Handler
 	Log     *slog.Logger
 
 	opts Options
@@ -133,6 +134,9 @@ func Boot(configPath string, opts Options) (*App, error) {
 
 	eng := policy.New(func() *config.Config { return mgr.Current() }, a.Store, log)
 	a.Vision = visionbridge.New(func() *config.Config { return mgr.Current() }, sqlDB, a.Dialect, log)
+	if dir := resolveWikiDir(); dir != "" {
+		a.Wiki = newWikiHandler(dir)
+	}
 	gw, err := gateway.New(func() *config.Config { return mgr.Current() }, gateway.Deps{
 		Recorder:      usageRecorder{st: a.Store},
 		ErrorRecorder: errorRecorder{st: a.Store},
@@ -240,6 +244,14 @@ func (a *App) Hooks() platform.Hooks {
 				_, _ = w.Write([]byte(`{"status":"ready"}`))
 			})
 			mux.Handle("/", a.Metrics.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/wiki" {
+					http.Redirect(w, r, "/wiki/", http.StatusMovedPermanently)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/wiki/") && a.Wiki != nil {
+					a.Wiki.ServeHTTP(w, r)
+					return
+				}
 				if a.MCP != nil && r.URL.Path == "/mcp" {
 					a.MCP.ServeHTTP(w, r)
 					return
