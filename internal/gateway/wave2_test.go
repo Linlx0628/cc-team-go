@@ -62,6 +62,7 @@ func TestHealToolPattern400Resend(t *testing.T) {
 	})
 	cfg := baseConfig()
 	addProfile(cfg, "p1", "p1", config.ProtocolAnthropic, up.srv.URL, "sk-real")
+	cfg.Profiles["p1"].ToolPatternCompat = "off" // exercise the reactive heal path
 	rec := &fakeRecorder{}
 	g := newTestGateway(t, cfg, Deps{Recorder: rec})
 	body := jsonBody(map[string]any{
@@ -166,6 +167,7 @@ func TestHealOnlyOncePerCandidate(t *testing.T) {
 	})
 	cfg := baseConfig()
 	addProfile(cfg, "p1", "p1", config.ProtocolAnthropic, up.srv.URL, "sk-real")
+	cfg.Profiles["p1"].ToolPatternCompat = "off"
 	g := newTestGateway(t, cfg, Deps{})
 	body := jsonBody(map[string]any{
 		"model": "m", "max_tokens": 8,
@@ -303,6 +305,7 @@ func TestGzipDegradeOnRejection(t *testing.T) {
 	})
 	cfg := baseConfig()
 	addProfile(cfg, "p1", "p1", config.ProtocolAnthropic, up.srv.URL, "sk-real")
+	cfg.Profiles["p1"].ToolPatternCompat = "off" // exercise the reactive heal path
 	rec := &fakeRecorder{}
 	g := newTestGateway(t, cfg, Deps{Recorder: rec})
 	body := jsonBody(map[string]any{
@@ -550,4 +553,28 @@ func wsReadServerText(t *testing.T, br *bufio.Reader) ([]byte, error) {
 		return nil, io.EOF
 	}
 	return payload, nil
+}
+
+func TestToolPatternCompatAutoStripsBeforeForward(t *testing.T) {
+	up := newMockUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","model":"m","usage":{"input_tokens":10,"output_tokens":5}}`)
+	})
+	cfg := baseConfig()
+	addProfile(cfg, "p1", "p1", config.ProtocolAnthropic, up.srv.URL, "sk-real")
+	g := newTestGateway(t, cfg, Deps{})
+	body := jsonBody(map[string]any{
+		"model": "m", "max_tokens": 8,
+		"tools": []any{map[string]any{"name": "t", "input_schema": map[string]any{"type": "object", "pattern": `\p{L}+`}}},
+	})
+	res := doJSON(t, g.Handler(), "POST", "/v1/messages", body, authHeaders("jx-a"))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	if up.count() != 1 {
+		t.Fatalf("upstream calls=%d want 1 (proactive strip, no heal)", up.count())
+	}
+	if bytes.Contains(up.at(0).Body, []byte(`"pattern"`)) {
+		t.Fatalf("forwarded body still carries pattern: %s", up.at(0).Body)
+	}
 }

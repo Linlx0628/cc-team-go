@@ -309,6 +309,11 @@ func (g *Gateway) executeCandidate(w http.ResponseWriter, r *http.Request, cfg *
 	if err != nil {
 		return &candidateFailure{kind: "proxy", status: http.StatusBadGateway, message: err.Error()}, false
 	}
+	if toolPatternCompatActive(cand.Profile, string(rc.Protocol)) {
+		if stripped, ok := healToolPatterns(body); ok {
+			body = stripped
+		}
+	}
 	// Opportunistic upstream request gzip: only when the profile has not
 	// rejected it before; a rejection is retried in the clear and disables gzip
 	// for the profile for 6h.

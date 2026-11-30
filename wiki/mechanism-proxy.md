@@ -244,6 +244,8 @@ remote compact（会话压缩）是 Codex 的私有服务端压缩协议：客�
 
 ## 上游兼容自愈（400 转可服务）
 
+主动兼容：方案表单的「工具模式兼容」三态（`profile.toolPatternCompat`）决定是否在**转发前**剔除 JSON Schema 里第三方上游不接受的正则特性——`auto`（默认）：仅 Anthropic 协议且上游域名不是 `api.anthropic.com`/`*.anthropic.com` 时剥离；`always`：总是剥离；`off`：不主动剥离，只保留下面的 400 自愈。剥离只动 `tools[].input_schema` / `tools[].parameters` 的 `pattern`，不影响其他字段。
+
 第三方兼容端点常对同一份 OpenAI/Anthropic 请求有更严格的校验，网关在**确凿命中特定错误文案**时自动修体重发一次（每次请求至多一次，不叠加、不自旋），把用户看不到的兼容问题就地消化：
 
 | 自愈 | 触发 | 修法 | sticky |
