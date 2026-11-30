@@ -1,0 +1,87 @@
+# 出网带宽与请求链路性能优化
+
+本文记录 CC Team Go 网关在「外网出网占用过高、整机变慢」问题上的诊断、修复与量化结果。
+对应提交：`perf(egress): 客户端响应 gzip（JSON/SSE）、控制面 ETag/304、静态资源预压缩与稳定列表排序`。
+
+## 1. 诊断结论
+
+旧版 Node 与 Go 重构版存在同一类结构性浪费，且都不是「语言慢」，而是**字节数**问题：
+
+| # | 现象 | 根因 |
+|---|------|------|
+| 1 | 数据面每个 SSE / JSON 响应都是明文 | 网关转发时把 `Content-Encoding` 当作 hop-by-hop 丢弃，同时剥离上游 `Accept-Encoding`，客户端永远收到 identity |
+| 2 | 管理后台轮询把整份快照反复传输 | `/api/stats` 单次约 208 KB（1000 成员规模可达 MB 级），30s 一刷，且无 ETag / 304 |
+| 3 | 每次进入后台都重新下载全部前端资源 | 静态文件没有 gzip，`/assets/*.js` 直接 242 KB 原样输出 |
+| 4 | 上游请求体大、连接复用不足会叠加慢 | 大 prompt 每轮上传；连接池若默认值过低会频繁 TLS 握手 |
+
+对一台同时跑多个服务的机器，1、2、3 会持续占满出口带宽，表现为「所有服务都慢」。因此修复优先级是
+**减少字节数 + 让重复请求变成 304 + 复用到上游的连接**，而不是换语言或加机器。
+
+## 2. 已实施
+
+- **数据面响应压缩**（`internal/httpzip` + `internal/gateway`）：
+  - 非流式 JSON：≥512 B 且客户端声明 `Accept-Encoding: gzip` 时压缩；
+  - SSE 流式：按客户端协商压缩，**每个事件 Flush**，保持逐 token 的实时性；
+  - 开关：`proxy.responseGzip`（默认开）+ 环境变量 `CC_PROXY_RESPONSE_GZIP`。
+- **控制面缓存**（`internal/httpcache`）：
+  - GET JSON 计算弱 ETag（内容哈希），支持 `If-None-Match` → `304`（0 字节）；
+  - ETag 计算剥离 `generatedAt/serverTime` 等易变字段，避免「数据没变但每次换 ETag」；
+  - 所有 profile 列表按 `(suffix,name)` 稳定排序（修复 Go map 随机顺序导致的 ETag 抖动）。
+- **静态资源预压缩**（`internal/admin/static.go`）：
+  - 启动/首次读取时按 `Accept-Encoding` 预压缩并缓存；
+  - 内容哈希资源 `Cache-Control: immutable, max-age=604800`；
+  - `index.html` 与所有静态文件支持 ETag / `If-None-Match` → 304。
+- **前端条件请求**（`cc-team-vue src/api/client.ts`）：
+  - 所有 GET 自动带上次 ETag；`304` 直接复用内存 body；
+  - 任意写请求、切换成员 Key、登出会整体失效缓存。
+- **上游连接池**（`internal/gateway/gateway.go` `defaultTransport`）：
+  - `MaxIdleConns=200`、`MaxIdleConnsPerHost=50`、`IdleConnTimeout=90s`、`ForceAttemptHTTP2=true`，
+    避免高并发下反复建连/TLS 握手；`DisableCompression=true` 由网关自行控制编码。
+
+## 3. 量化结果（本机 mock 上游，避免真实计费）
+
+| 场景 | 优化前 | 优化后 | 降幅 |
+|------|--------|--------|------|
+| `/api/stats`（15 方案/96 天数据） | 208,358 B | 33,693 B（gzip） | **-83.8%** |
+| `/api/stats` 轮询（ETag 命中） | 33,693 B | **0 B（304）** | **-100%** |
+| 静态 `assets/index-*.js` | ~242 KB | 90,766 B（gzip）+ 7 天 immutable | **-62.5%** |
+| `/v1/messages` 非流式（合成大 JSON） | 96,968 B | 673 B | **-99.3%** |
+| `/v1/messages` SSE（400 事件合成流） | 69,166 B | 5,137 B | **-92.6%** |
+| 流式首事件延迟 | — | 压缩后仍逐事件 Flush，无额外等待 | 不变 |
+
+> 合成文本重复度高，真实模型输出通常可省 60%–75%（真实代码/中文文本压缩率低于重复串）。
+> 关键收益不是单次压缩比，而是**所有持续流量都变小**：SSE 长连接、后台 30s 轮询、静态资源重复下载。
+
+## 4. 与 sub2api / new-api 的做法对照
+
+| 能力 | new-api | sub2api | 本实现 |
+|------|---------|---------|--------|
+| 面向浏览器的 JSON/HTML gzip | `/api` 与 dashboard 启用 | 前端静态资源压缩 | 数据面 JSON + SSE + 控制面 + 静态全部覆盖 |
+| `/v1` 中转流压缩 | 不压缩（避免代理链问题） | 不压缩 | **压缩 SSE/JSON**（HTTP 层透明解压，逐事件 Flush） |
+| 条件请求 | 公共 JSON 内容 ETag + 304 | — | 控制面全部 GET + 静态资源 304 |
+| 静态资源 | 启动预压缩缓存 + immutable | 预压缩/缓存 | 预压缩缓存 + immutable + ETag |
+| 上游连接 | Go 默认池 + 可配 | 240/120 idle + HTTP2 | 200/50 idle + HTTP2 + 90s |
+| 请求体解压 | gzip/br/zstd 中间件 | — | 暂未启用（见 backlog） |
+
+说明：new-api/sub2api 不压缩 `/v1` 主要是担心「客户端/中间代理不透明解压」；HTTP 规范里
+`Content-Encoding` 由客户端 HTTP 栈透明处理，Claude Code（Node undici）与 Codex（Rust reqwest）
+都会自动解压，因此本实现默认开启，且提供 `proxy.responseGzip` 一键回退。
+
+## 5. 部署建议（出口带宽敏感场景）
+
+1. **反向代理再压一次**：Nginx `gzip on; gzip_types text/event-stream application/json; proxy_buffering off;`
+   （或直接依赖 Go 侧压缩，避免双重压缩；二选一即可）。
+2. **静态资源交给 CDN/Nginx**：`/assets/` 直接由前置代理返回，带 immutable 缓存。
+3. **Redis 共享状态**：多实例时 `state.driver=redis`，否则各实例限流/粘性/熔断独立，导致流量分配更差。
+4. **连接池与超时**：默认值已针对 100+ 并发调优；若上游为同一域名多 Key，可再调大 `MaxIdleConnsPerHost`。
+5. **监控出口**：`cc_team_http_requests_total` 与 `/metrics` 观察 QPS/字节；`egress` 面板看每日出网。
+
+## 6. 后续 backlog（按收益排序）
+
+1. **上游请求体压缩**：≥16 KB 的 prompt 以 gzip 上传；遇到 400/415 自动明文重试并按上游粘性禁用 6h
+   （旧 Node 版已有该机制，可移植）。可再省 50%+ 上行，尤其大仓库上下文场景。
+2. **SSE 增量统计/日志降噪**：当前逐请求写 JSONL 日志（本地磁盘，不占外网），可改为采样或异步批写。
+3. **图表接口按需返回**：`/api/stats` 支持更细 section（已具备），前端已按工作区请求；可进一步把
+   `profileDaily` 等大数组改成按需拉取。
+4. **上游 HTTP/2 复用验证**：对支持 h2 的上游开启并压测首字节/吞吐。
+5. **前端资源拆包**：把 Chart.js 等大依赖拆成异步 chunk（Vite 已分包，但可继续压缩首屏）。
