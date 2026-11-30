@@ -94,3 +94,28 @@ python3 /tmp/bigmock.py &                 # mock 上游 :18099
 ./bin/cc-load -url http://127.0.0.1:6797/v1/messages -key jx-bench -profile bench -model m -n 8000 -c 50
 ./bin/cc-load -url http://127.0.0.1:6797/v1/messages -key jx-bench -profile bench -model m -n 3000 -c 20 -stream
 ```
+
+## 对象存储（S3 / MinIO）端到端
+
+默认 `blob.driver=fs`（本地目录）。切到 S3 后，报表导出产物不再写本地目录，而是按 `exports/<jobId>-<kind>` 写入对象存储，下载走流式。
+
+### 本地复现（rclone 提供 S3 兼容端点）
+
+```bash
+brew install rclone
+mkdir -p /tmp/s3data
+rclone serve s3 --addr 127.0.0.1:59090 --auth-key foo,bar /tmp/s3data &
+
+# 驱动级测试（建桶 → Put/Get/Stat/List/Delete）
+CC_TEST_S3_ENDPOINT=http://127.0.0.1:59090 CC_TEST_S3_BUCKET=cc-team \
+CC_TEST_S3_ACCESS_KEY=foo CC_TEST_S3_SECRET_KEY=bar \
+go test ./internal/blob -run TestS3Live -count=1
+
+# 服务级端到端：生成导出并下载
+CC_PORT=6798 CC_BLOB_DRIVER=s3 CC_BLOB_S3_ENDPOINT=http://127.0.0.1:59090 \
+CC_BLOB_S3_BUCKET=cc-team CC_BLOB_S3_ACCESS_KEY=foo CC_BLOB_S3_SECRET_KEY=bar \
+./bin/cc-team -config data/config.json &
+# 登录后 POST /api/plan-export，再 GET /api/plan-export/file?job=…&kind=html|xlsx|csv
+```
+
+实测结果（2026-11-30）：TestS3Live PASS；导出 job `exp-mx3ddagi-acd5` 三格式下载 200（html 8,437B / xlsx 6,806B / csv 897B），对象落在 `<bucket>/exports/exp-mx3ddagi-acd5-{html,xlsx,csv}`，本地 `data/exports` 为空。
