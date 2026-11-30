@@ -72,3 +72,25 @@ mock（非流式 <1ms、流式 6 个 SSE 事件）。命令：
 - TLS 终止、真实公网上游 RTT 下的容量数字。
 - 多实例（Redis + S3）横向扩展压测。
 - 代码评审真实 OCR CLI 全链路（依赖私有 npm 包与 git ≥2.41）。
+
+## 持续压测（soak，2026-11-30）
+
+环境：单实例 `cc-team`（sqlite + memory state，本机 macOS），mock 上游（非流式 96KB JSON / 流式 400 事件 69KB 解码），客户端 `cc-load`（默认 gzip）。
+
+| 场景 | 请求 | 并发 | 失败 | 吞吐 | p50 / p95 / p99 / max | 出网 body |
+|---|---|---|---|---|---|---|
+| 非流式 | 8,000 | 50 | 0 | 5,538 rps | 7 / 20 / 29 / 50 ms | 775.7 MB |
+| SSE 流式 | 3,000 | 20 | 0 | 241 rps | 82 / 98 / 106 / 180 ms | 207.5 MB（解码后） |
+| 第二轮非流式 | 4,000 | 50 | 0 | 5,323 rps | 8 / 20 / 54 / 104 ms | — |
+
+进程内存（RSS）：启动 25.5MB → 首轮 soak 峰值 103.1MB → 空闲 20s 仍 103.1MB → 第二轮后 106.2MB（无持续增长；Go 堆保留 arena 属正常）。
+`/metrics` 计数与请求数一致（11,200 次、响应体计数为压缩后字节）。
+
+注意：本轮为 mock 上游本机回环，不含公网 RTT；生产容量仍需按真实上游与 LB 拓扑复测。复现：
+
+```bash
+python3 /tmp/bigmock.py &                 # mock 上游 :18099
+./bin/cc-team -config /tmp/cc-bench2.yaml &
+./bin/cc-load -url http://127.0.0.1:6797/v1/messages -key jx-bench -profile bench -model m -n 8000 -c 50
+./bin/cc-load -url http://127.0.0.1:6797/v1/messages -key jx-bench -profile bench -model m -n 3000 -c 20 -stream
+```
