@@ -294,9 +294,10 @@ func (s *Service) refresh(ctx context.Context, inst instance, uq config.Upstream
 	}
 
 	s.mu.Lock()
-	if st.OK {
+	if st.OK || hit == nil {
+		// 失败结果也进入缓存（同一个 TTL），否则冷启动后每次快照都会重新等一轮超时。
 		s.cache[inst.id] = &cacheEntry{at: st.UpdatedAt, status: st}
-	} else if hit != nil {
+	} else {
 		// 失败不清空上一次的好数据：面板继续显示旧值并标注 stale。
 		errMsg := st.Error
 		st = hit.status
