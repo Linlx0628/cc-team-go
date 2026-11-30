@@ -154,7 +154,8 @@ metrics/readyz、访问日志采样（`log.requestSampleRate`）、会话标题�
 
 压测基线（mock 上游、本机）：非流式 3,000 请求 / 并发 300 → 0 失败、24,642 rps、
 p50 11ms / p95 17ms / p99 22ms；SSE 1,200 请求 / 并发 120 → 0 失败、12,987 rps。
-详见 `docs/VALIDATION.md`。
+持续压测（soak）：非流式 8,000 请求 / 并发 50 → 0 失败、5,538 rps，SSE 3,000 / 并发 20 →
+0 失败、241 rps；RSS 峰值约 103MB 后不增长。详见 `docs/VALIDATION.md`。
 
-后续：真实上游/长时 soak 验证、Helm chart 完整化、对象存储 S3 端到端联调、以及 wiki NOTES 中
-明确标注「未迁移」的旧版本机能力（百炼控制台一键授权、本机凭据读取等）。
+后续：真实公网上游联调、Helm chart 完整化、以及 wiki NOTES 中明确标注「未迁移」的旧版
+本机能力（百炼控制台一键授权 501、本机凭据读取等）。
