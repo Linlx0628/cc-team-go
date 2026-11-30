@@ -230,19 +230,31 @@ func TestCacheAndStale(t *testing.T) {
 		t.Fatalf("cache not used: fromCache=%v calls=%d", got.FromCache, calls.Load())
 	}
 
-	// TTL 过期且上游失败：保留旧值并标记 stale。
+	// TTL 过期：快照立即返回旧值（stale），后台刷新，不阻塞页面。
 	fail.Store(1)
 	now = now.Add(120 * time.Second)
+	started := time.Now()
 	third, err := s.Snapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if elapsed := time.Since(started); elapsed > 300*time.Millisecond {
+		t.Fatalf("stale snapshot blocked: %v", elapsed)
+	}
 	got = findProvider(third, "deepseek")
-	if got.OK || !got.Stale || got.Error == "" {
+	if got.OK || !got.Stale {
 		t.Fatalf("stale fallback failed: %+v", got)
 	}
 	if got.Remaining != 12.34 {
 		t.Fatalf("stale value should be preserved: %+v", got)
+	}
+	// 后台刷新会再次请求上游（失败结果也进缓存）。
+	deadline := time.Now().Add(2 * time.Second)
+	for calls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("background refresh did not run, calls=%d", calls.Load())
 	}
 }
 

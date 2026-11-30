@@ -173,7 +173,7 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					results[i] = s.refresh(ctx, inst, uq, false)
+					results[i] = s.refreshOrStale(ctx, inst, uq)
 				}()
 			}
 		}
@@ -260,6 +260,37 @@ func withNote(note, extra string) string {
 		return extra
 	}
 	return note + "（" + extra + "）"
+}
+
+// refreshOrStale 是快照读路径：TTL 内直接返回缓存；缓存已过期时立即返回旧值
+// 并在后台刷新，避免页面每次打开都要等一轮平台巡检；只有完全无缓存（冷启动）
+// 才同步等待查询（由调用方 ctx 限时）。
+func (s *Service) refreshOrStale(ctx context.Context, inst instance, uq config.UpstreamQuotaConfig) Status {
+	ttl := time.Duration(uq.CacheSeconds) * time.Second
+
+	s.mu.Lock()
+	hit := s.cache[inst.id]
+	if hit != nil && ttl > 0 && s.now().Sub(hit.at) < ttl {
+		st := hit.status
+		st.FromCache = true
+		s.mu.Unlock()
+		return st
+	}
+	if hit != nil {
+		st := hit.status
+		st.FromCache = true
+		st.Stale = true
+		st.OK = false
+		s.mu.Unlock()
+		go func() {
+			bg, cancel := context.WithTimeout(context.Background(), time.Duration(uq.TimeoutMS+5000)*time.Millisecond)
+			defer cancel()
+			s.refresh(bg, inst, uq, true)
+		}()
+		return st
+	}
+	s.mu.Unlock()
+	return s.refresh(ctx, inst, uq, false)
 }
 
 // refresh 带 TTL 缓存、并发 single-flight 与「失败保留上一次成功值」。
