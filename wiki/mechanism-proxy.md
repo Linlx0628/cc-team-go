@@ -254,7 +254,7 @@ remote compact（会话压缩）是 Codex 的私有服务端压缩协议：客�
 | thinking 回传 | 400 含 `content[].thinking … must be passed back` | 去掉请求顶层 `thinking` 字段并清理历史 thinking 块重发（`internal/gateway/heal.go` 的 `healThinkingPassback`） | 无 |
 | 空 input | 400 含 `Input items array must not be empty` | 给空 `input` 注入占位 message 重发（`internal/gateway/heal.go` 的 `healEmptyInput`） | `requiresInputItems` |
 
-> ⚠️ **Go 版差异**：①Codex remote compact v2 的 `compaction` 翻译尚未实现（`internal/gateway/ws.go` 有 TODO，条目原样透传），客户端可能报 `remote compaction v2 expected exactly one compaction output item`；②自愈链本身已迁移（`internal/gateway/heal.go`：tool-pattern → thinking 回传 → 空 input，顺序尝试，一次尝试只消耗 1 次重试额度）。
+> **Go 版说明**：Codex remote compact v2 的 `compaction` 双向翻译已实现（`internal/gateway/compact.go` + `ws.go`）：请求侧把历史 compaction/compaction_summary 转成摘要 user message，响应侧在 `output_item.done` 与 `response.completed.output[]` 合成同一个 `compaction` 条目（上游已有真条目时原样透传）；自愈链见 `internal/gateway/heal.go`（tool-pattern → thinking 回传 → 空 input，顺序尝试，一次尝试只消耗 1 次重试额度）。
 
 - **sticky 的含义**：被该上游实际拒绝过一次后，网关记住「这个上游有此要求」，此后同类请求**直接**按修好的形态发出，不再吃一次 400 往返；配置重载即清零重学（若上游升级后不再严格，行为自动回退）
 - 自愈发生时会打 `[自愈] …` 日志；**未命中**的 400 一律原样透传给客户端，并进「错误记录」（带方案与模型，便于定位是哪个上游的问题）
