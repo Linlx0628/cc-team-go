@@ -153,3 +153,7 @@ func sortedKeys[V any](m map[string]V) []string {
 func pointsRounded(weighted int64) float64 {
 	return math.Round(float64(weighted)/100) / 100
 }
+
+// pointsExact is the same two-decimal rendering; kept as a named field for
+// clients that want to distinguish exactness from an integer approximation.
+func pointsExact(weighted int64) float64 { return pointsRounded(weighted) }

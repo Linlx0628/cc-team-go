@@ -52,6 +52,18 @@ var legacyThresholds = map[string]any{
 	"fragment_max_requests": 2,
 }
 
+// miscLimit clamps a query-string limit: invalid or <=0 falls back to def.
+func miscLimit(raw string, def, max int) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		n = def
+	}
+	if n > max {
+		n = max
+	}
+	return n
+}
+
 // RegisterMisc mounts the fifth-wave read endpoints. Call it from
 // admin.Register after the existing routes.
 func (s *Server) RegisterMisc(mux *http.ServeMux) {
@@ -261,211 +273,6 @@ func miscInt(v int64) int64 { return v }
 // miscQuery is a small helper for read-only queries that always closes rows.
 func miscQuery(ctx context.Context, s *Server, query string, binds ...any) (*sql.Rows, error) {
 	return s.db.QueryContext(ctx, s.d.Rebind(query), binds...)
-}
-
-// ───────────────────────────── /api/sessions ─────────────────────────────
-
-type sessionItem struct {
-	UserKey  string
-	UserName string
-	Session  string
-	Client   any
-	Date     string
-	First    string
-	Last     string
-	Days     int64
-	Requests int64
-	Input    int64
-	Output   int64
-	CacheW   int64
-	CacheR   int64
-	Total    int64
-	NewInput int64
-	NewPer   any
-	CacheRt  any
-}
-
-func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
-	cfg := s.cfg.Current()
-	ctx := r.Context()
-	from, to, ok := s.miscRangeParams(r, "7d")
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_range", "from/to must be Beijing dates (YYYY-MM-DD)")
-		return
-	}
-	profileWhere, profileBinds, _, ok := s.miscProfileClause(cfg, r)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "bad_profile", "unknown profile suffix or protocol")
-		return
-	}
-	userParam := strings.TrimSpace(r.URL.Query().Get("user"))
-	limit := miscLimit(r.URL.Query().Get("limit"), 100, 500)
-
-	where := []string{"date BETWEEN ? AND ?"}
-	binds := []any{from, to}
-	if profileWhere != "" {
-		where = append(where, profileWhere)
-		binds = append(binds, profileBinds...)
-	}
-	if userParam != "" {
-		keys := miscResolveUserKeys(cfg, userParam)
-		if len(keys) == 0 {
-			writeJSON(w, http.StatusOK, s.sessionsPayload(from, to, nil, 0, false, "未找到匹配的用户"))
-			return
-		}
-		ph := make([]string, len(keys))
-		for i, k := range keys {
-			ph[i] = "?"
-			binds = append(binds, k)
-		}
-		where = append(where, "user_key IN ("+strings.Join(ph, ",")+")")
-	}
-	// MAX(client) 取会话里出现过的客户端信号（迁移前的旧行可能是 NULL）。
-	query := `SELECT user_key, session, MAX(client), MIN(first_seen), MAX(last_seen), COUNT(DISTINCT date),
-		COALESCE(SUM(requests),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
-		COALESCE(SUM(cache_creation),0), COALESCE(SUM(cache_read),0)
-		FROM usage_session WHERE ` + strings.Join(where, " AND ") + `
-		GROUP BY user_key, session ORDER BY MAX(last_seen) DESC LIMIT 5001`
-	rows, err := miscQuery(ctx, s, query, binds...)
-	if err != nil {
-		s.log.Error("sessions query", "err", err)
-		writeError(w, http.StatusInternalServerError, "sessions_failed", "failed to read sessions")
-		return
-	}
-	defer rows.Close()
-
-	var items []sessionItem
-	for rows.Next() {
-		var it sessionItem
-		var client sql.NullString
-		var first, last, lastDate sql.NullString
-		if err := rows.Scan(&it.UserKey, &it.Session, &client, &first, &last, &it.Days,
-			&it.Requests, &it.Input, &it.Output, &it.CacheW, &it.CacheR); err != nil {
-			s.log.Error("sessions scan", "err", err)
-			writeError(w, http.StatusInternalServerError, "sessions_failed", "failed to read sessions")
-			return
-		}
-		it.First, it.Last = first.String, last.String
-		it.Date = lastDate.String
-		if it.Last != "" && len(it.Last) >= 10 {
-			it.Date = it.Last[:10]
-		}
-		if client.Valid {
-			it.Client = client.String
-		}
-		it.Total = it.Input + it.Output
-		it.NewInput = it.Input
-		if it.Requests > 0 {
-			it.NewPer = miscRound(float64(it.Input)/float64(it.Requests), 1)
-		}
-		it.CacheRt = miscRatio(it.CacheR, it.CacheR+it.Input)
-		it.UserName = miscUserName(ctx, s, cfg, it.UserKey)
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		s.log.Error("sessions rows", "err", err)
-		writeError(w, http.StatusInternalServerError, "sessions_failed", "failed to read sessions")
-		return
-	}
-	truncated := len(items) > 5000
-	if truncated {
-		items = items[:5000]
-	}
-	note := "会话明细来自 usage_session（保留 90 天）；旧数据没有工具失败率时该字段为空。"
-	if truncated {
-		note += " 结果超过 5000 行，仅返回最近 5000 条。"
-	}
-	writeJSON(w, http.StatusOK, s.sessionsPayload(from, to, s.sessionsItems(items), limit, truncated, note))
-}
-
-// sessionsItems converts structs into the JSON-friendly ordering used by the API.
-func (s *Server) sessionsItems(items []sessionItem) []map[string]any {
-	out := make([]map[string]any, 0, len(items))
-	for _, it := range items {
-		out = append(out, map[string]any{
-			"userKey":            maskUserKey(it.UserKey),
-			"user_key":           maskUserKey(it.UserKey),
-			"userName":           it.UserName,
-			"user_name":          it.UserName,
-			"session":            it.Session,
-			"client":             it.Client,
-			"date":               it.Date,
-			"firstSeen":          it.First,
-			"first_seen":         it.First,
-			"lastSeen":           it.Last,
-			"last_seen":          it.Last,
-			"days":               it.Days,
-			"requests":           it.Requests,
-			"inputTokens":        it.Input,
-			"input_tokens":       it.Input,
-			"outputTokens":       it.Output,
-			"output_tokens":      it.Output,
-			"cacheCreation":      it.CacheW,
-			"cache_creation":     it.CacheW,
-			"cacheRead":          it.CacheR,
-			"cache_read":         it.CacheR,
-			"total":              it.Total,
-			"newInput":           it.NewInput,
-			"newInputPerRequest": it.NewPer,
-			"new_input_per_turn": it.NewPer,
-			"cacheRate":          it.CacheRt,
-			"cache_rate":         it.CacheRt,
-			"token_data":         true,
-		})
-	}
-	return out
-}
-
-func (s *Server) sessionsPayload(from, to string, items []map[string]any, limit int, truncated bool, note string) map[string]any {
-	if items == nil {
-		items = []map[string]any{}
-	}
-	total := len(items)
-	shown := total
-	if limit > 0 && shown > limit {
-		shown = limit
-	}
-	rows := items
-	if shown < total {
-		rows = items[:shown]
-	}
-	users := map[string]bool{}
-	var requests, tokens int64
-	for _, it := range items {
-		if key, ok := it["user_key"].(string); ok {
-			users[key] = true
-		}
-		if v, ok := it["requests"].(int64); ok {
-			requests += v
-		}
-		if v, ok := it["total"].(int64); ok {
-			tokens += v
-		}
-	}
-	return map[string]any{
-		"from":        from,
-		"to":          to,
-		"range":       from + "~" + to,
-		"items":       rows,
-		"rows":        rows,
-		"truncated":   truncated || shown < total,
-		"limit":       limit,
-		"summary":     map[string]any{"users": len(users), "sessions": total, "requests": requests, "tokens": tokens},
-		"thresholds":  legacyThresholds,
-		"note":        note,
-		"generatedAt": s.now().UTC().Format(time.RFC3339Nano),
-	}
-}
-
-func miscLimit(raw string, def, max int) int {
-	n, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || n <= 0 {
-		n = def
-	}
-	if n > max {
-		n = max
-	}
-	return n
 }
 
 // ───────────────────────────── /api/user-hours ─────────────────────────────

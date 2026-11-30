@@ -108,6 +108,7 @@ func (s *Server) pointBudgetUsage(ctx context.Context, cfg *config.Config, userK
 	return map[string]any{
 		"user":             userKey,
 		"username":         usernameFor(cfg, userKey),
+		"preferred":        preferredProfileLabels(cfg, s, ctx, userKey),
 		"enabled":          budget.Enabled,
 		"budgetPoints":     budget.BudgetPoints,
 		"period":           period,
@@ -120,6 +121,7 @@ func (s *Server) pointBudgetUsage(ctx context.Context, cfg *config.Config, userK
 		"limitPoints":      points.FromBilling(limitWeighted),
 		"grantPoints":      float64(grants),
 		"usedPoints":       pointsRounded(usedWeighted),
+		"usedPointsExact":  pointsExact(usedWeighted),
 		"remainingPoints":  pointsRounded(remaining),
 		"usedWeighted":     usedWeighted,
 		"limitWeighted":    limitWeighted,
@@ -618,4 +620,20 @@ func (s *Server) handlePointGrants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grants": grants, "count": len(grants)})
+}
+
+// preferredProfileLabels returns the member's self-selected preferred profile
+// per protocol (member_profile_preference). Missing rows yield empty strings.
+func preferredProfileLabels(cfg *config.Config, s *Server, ctx context.Context, userKey string) map[string]any {
+	out := map[string]any{"anthropic": "", "responses": ""}
+	if s == nil || s.store == nil || userKey == "" {
+		return out
+	}
+	pref, ok, err := s.store.GetMemberPreference(ctx, userKey)
+	if err != nil || !ok {
+		return out
+	}
+	out["anthropic"] = pref.PreferredAnthropic
+	out["responses"] = pref.PreferredResponses
+	return out
 }
