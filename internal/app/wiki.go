@@ -40,6 +40,22 @@ func newWikiHandler(dir string) http.Handler {
 		} else {
 			w.Header().Set("Cache-Control", "public, max-age=86400")
 		}
+		if rel == "index.html" {
+			// http.FileServer 会把 /index.html 301 到 ./，docsify 首页必须直接 200。
+			f, err := os.Open(filepath.Join(dir, "index.html"))
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer f.Close()
+			fi, err := f.Stat()
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			http.ServeContent(w, r, "index.html", fi.ModTime(), f)
+			return
+		}
 		r2 := r.Clone(r.Context())
 		r2.URL.Path = "/" + rel
 		files.ServeHTTP(w, r2)
