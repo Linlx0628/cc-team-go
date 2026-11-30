@@ -70,7 +70,7 @@ cd ../cc-team-vue && pnpm install && pnpm dev   # 代理 /api /v1 /health /mcp /
 - **Docker Compose（lite）**：`deploy/dev/docker-compose.yml`（SQLite + memory state + FS blob）
 - **systemd 原生**：`deploy/packaging/cc-team.service` + `install.sh`
 - **deb/rpm 发行包**：`deploy/packaging/build-release.sh`（按角色/架构产出 tar.gz）
-- **K8s**：`deploy/helm/`（占位，按角色拆 Deployment）
+- **K8s**：`deploy/helm/`（Helm chart；默认 all-in-one 多副本，HA 需 PG/Redis/S3）
 
 
 ### 出网带宽与压缩
@@ -157,5 +157,5 @@ p50 11ms / p95 17ms / p99 22ms；SSE 1,200 请求 / 并发 120 → 0 失败、12
 持续压测（soak）：非流式 8,000 请求 / 并发 50 → 0 失败、5,538 rps，SSE 3,000 / 并发 20 →
 0 失败、241 rps；RSS 峰值约 103MB 后不增长。详见 `docs/VALIDATION.md`。
 
-后续：真实公网上游联调、Helm chart 完整化、以及 wiki NOTES 中明确标注「未迁移」的旧版
+后续：真实公网上游联调，以及 wiki NOTES 中明确标注「未迁移」的旧版
 本机能力（百炼控制台一键授权 501、本机凭据读取等）。

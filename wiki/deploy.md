@@ -11,7 +11,7 @@ CC Team 是一个 Go 单仓库多进程项目：同一份代码编译出 `cc-tea
 | lite（本地/小团队） | `deploy/dev/` | 单机、单进程 | SQLite | memory + 本地 FS |
 | standard（推荐生产） | `deploy/compose/` | 单机或小集群 | PostgreSQL 18 | Redis 7 + 对象存储 |
 | 原生二进制 + systemd | `deploy/packaging/` | 自管主机 | 任选 | 任选 |
-| Kubernetes | `deploy/helm/`（占位） | 大规模 | PG/MySQL | Redis + S3 |
+| Kubernetes | `deploy/helm/`（Helm chart，多副本需 PG/Redis/S3） | 大规模 | PG/MySQL | Redis + S3 |
 
 三种形态共用同一二进制、同一 schema、同一迁移集，区别只在 `config.yaml` 的 `database` / `state` / `blob` 三段。
 
@@ -101,6 +101,21 @@ systemctl enable --now cc-team
 systemctl status cc-team
 journalctl -u cc-team -f
 ```
+
+## 二·五、Kubernetes（Helm）
+
+`deploy/helm/` 提供可直接安装的 chart（all-in-one 镜像，`replicaCount>1` 即可水平扩展）：
+
+```bash
+helm upgrade --install cc-team deploy/helm -n cc-team --create-namespace -f my-values.yaml
+```
+
+- 默认从 values 生成 `config.yaml`（`server.listen` / `database` / `redis` / `state` / `blob`）；也可用 `config:` 直接提供完整配置
+- 管理口令用 `adminPassword`（写入 Secret 并以 `CC_ADMIN_PASSWORD` 注入，首次启动自动哈希；留空则需在配置里提供 `admin.passwordHash`）
+- 探针：`/health`（liveness）、`/readyz`（readiness，DB ping）、`/metrics`（Prometheus）
+- 标准 HA 模式要求 `database.driver=postgres|mysql`、`state.driver=redis`、`blob.driver=s3`；多副本时不要用 `state.driver=memory`
+- lite 模式用 `replicaCount=1` + `database.driver=sqlite` + `state.driver=memory` + `persistence.enabled=true`
+- 详细示例与升级/回滚说明见 `deploy/helm/README.md`
 
 ## 三、deb/rpm 风格安装包
 

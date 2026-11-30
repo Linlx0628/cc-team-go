@@ -4,7 +4,7 @@
 
 - `dev/`：本地开发 / 单机 lite（SQLite + 本地 blob），`docker compose up`。
 - `compose/`：标准部署（PostgreSQL 18 + Redis 7，可选 MinIO），支持按角色拆进程做水平扩展。
-- `helm/`：K8s 部署（gateway / admin / worker / review-worker 分离，HPA 按 CPU+连接数）。
+- `helm/`：K8s Helm chart（默认 all-in-one Deployment，`replicaCount>1` 水平扩展；标准 HA 需 PG/Redis/S3）。
 - `packaging/`：deb/rpm 风格安装包 + systemd 单元（原生直接启动）。
 
 ## 快速开始

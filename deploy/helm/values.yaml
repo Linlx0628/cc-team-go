@@ -1,0 +1,126 @@
+# Default values for cc-team.
+# Standard HA mode: shared PostgreSQL 18 + Redis + S3-compatible object storage.
+# The all-in-one image is safe to run with replicaCount > 1 because all
+# cross-request state (rate limits, sticky sessions, worker leadership) lives
+# in Redis/PostgreSQL and generated artifacts live in object storage.
+
+image:
+  repository: ghcr.io/example/cc-team
+  # Defaults to .Chart.AppVersion when empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# All-in-one process. Pin to a specific role only for advanced topologies
+# (front it with your own per-role Deployments using the same image).
+role: all
+
+replicaCount: 2
+
+# Plain administrator password. When set it is stored in a Secret and exported
+# as CC_ADMIN_PASSWORD; on first boot it is hashed into config.yaml.
+adminPassword: ""
+
+# Full config.yaml. When set it is used verbatim (templated) and the generated
+# config below is ignored. Prefer an existing Secret for production:
+#   configFromSecret: cc-team-config
+config: ""
+configFromSecret: ""
+
+# Generated config (used when `config` is empty).
+# server.listen accepts host:port (":6789" binds all interfaces).
+listen: ":6789"
+database:
+  driver: postgres
+  dsn: "postgres://cc:cc@postgres:5432/cc?sslmode=disable"
+redis:
+  url: "redis://redis:6379/0"
+# memory is only for single-replica lite mode; standard HA requires redis.
+state:
+  driver: redis
+blob:
+  driver: s3
+  fsDir: /var/lib/cc-team/blobs
+  s3:
+    endpoint: ""
+    region: ""
+    bucket: ""
+    accessKey: ""
+    secretKey: ""
+
+# Extra environment variables (CC_* overrides, provider credentials, ...).
+env: []
+
+podAnnotations: {}
+podLabels: {}
+
+service:
+  type: ClusterIP
+  port: 6789
+  annotations: {}
+
+# /metrics and /readyz are served on the same port as the API.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: cc-team.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# Local file storage for lite mode (SQLite + fs blob). Leave disabled in
+# standard HA mode; artifacts then live in object storage.
+persistence:
+  enabled: false
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 10Gi
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 10
+  periodSeconds: 15
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+
+podSecurityContext:
+  runAsNonRoot: true
+  fsGroup: 10001
+
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+terminationGracePeriodSeconds: 45

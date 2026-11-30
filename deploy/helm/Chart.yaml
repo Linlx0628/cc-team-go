@@ -1,0 +1,15 @@
+apiVersion: v2
+name: cc-team
+description: CC Team — AI coding gateway and control plane for Claude Code / Codex.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - ai-gateway
+  - anthropic
+  - openai-responses
+  - claude-code
+  - codex
+home: https://github.com/example/cc-team
+sources:
+  - https://github.com/example/cc-team

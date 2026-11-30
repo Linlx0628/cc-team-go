@@ -21,3 +21,23 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: go build ./...
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: lint
+        run: helm lint deploy/helm
+      - name: render (standard + lite)
+        run: |
+          helm template cc-team deploy/helm --set adminPassword=test >/tmp/standard.yaml
+          helm template cc-team deploy/helm \
+            --set replicaCount=1 \
+            --set database.driver=sqlite \
+            --set database.dsn=/var/lib/cc-team/data.db \
+            --set state.driver=memory \
+            --set blob.driver=fs \
+            --set persistence.enabled=true >/tmp/lite.yaml

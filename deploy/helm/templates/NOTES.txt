@@ -1,0 +1,22 @@
+CC Team has been deployed.
+
+{{- if .Values.ingress.enabled }}
+URL: http(s)://{{ (first .Values.ingress.hosts).host }}/
+{{- else }}
+Access from inside the cluster:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cc-team.fullname" . }} 6789:{{ .Values.service.port }}
+
+Then open http://127.0.0.1:6789/
+{{- end }}
+
+Health: /health (liveness) · /readyz (readiness) · /metrics (Prometheus)
+
+Deployment notes:
+- replicaCount={{ .Values.replicaCount }} with shared PostgreSQL + Redis + object
+  storage is safe: rate limits, sticky bindings, worker leadership and export
+  artifacts are all externalized.
+- {{ if .Values.adminPassword }}Admin password is stored in Secret {{ include "cc-team.fullname" . }}-admin.{{ else }}No admin password Secret was rendered; set adminPassword or configure a password hash in config.yaml before exposing the service.{{ end }}
+- Blob driver: {{ .Values.blob.driver }} (S3 is required for multiple replicas).
+- Set proxy.responseGzip=true (default) and terminate TLS at the ingress.
+
+Upgrade with: helm upgrade --install {{ .Release.Name }} <chart> -f my-values.yaml

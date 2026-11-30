@@ -1,0 +1,29 @@
+{{- if .Values.config }}
+{{- $rendered := tpl .Values.config . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cc-team.fullname" . }}-config
+  labels:
+    {{- include "cc-team.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- $rendered | nindent 4 }}
+{{- else }}
+{{- $cfg := dict "version" 1 "server" (dict "listen" .Values.listen) "log" (dict "level" "info") }}
+{{- $_ := set $cfg "database" (dict "driver" .Values.database.driver "dsn" .Values.database.dsn) }}
+{{- if .Values.redis.url }}{{- $_ := set $cfg "redis" (dict "url" .Values.redis.url) }}{{- end }}
+{{- $_ := set $cfg "state" (dict "driver" .Values.state.driver) }}
+{{- $_ := set $cfg "blob" (dict "driver" .Values.blob.driver "fsDir" .Values.blob.fsDir "s3" .Values.blob.s3) }}
+{{- $_ := set $cfg "admin" (dict "sessionTTLHours" 168 "cookieSecure" "auto") }}
+{{- $_ := set $cfg "proxy" (dict "responseGzip" true) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "cc-team.fullname" . }}-config
+  labels:
+    {{- include "cc-team.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- toYaml $cfg | nindent 4 }}
+{{- end }}
