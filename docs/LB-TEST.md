@@ -45,3 +45,27 @@ docker run -d --name cc-lb-redis -p 127.0.0.1:56379:6379 redis:8-alpine
 # 2) 按 /tmp/lb1.yaml、/tmp/lb2.yaml（listen 6881/6882）启动两份 bin/cc-team
 # 3) python3 /tmp/lbtest.py
 ```
+
+## 真 nginx 容器负载均衡实测（2026-11-30）
+
+前端 nginx:1.27-alpine，`least_conn` + keepalive 32，`proxy_buffering off` / `proxy_request_buffering off`，反代到两台网关（6881/6882）；两台网关共用 PostgreSQL 18 + Redis 8（state.driver=redis）。配置见 `deploy/proxy/nginx-lb-lb-test.conf`。
+
+```bash
+docker run -d --name cc-lb-nginx -p 127.0.0.1:6890:80 \
+  -v "$PWD/deploy/proxy/nginx-lb-lb-test.conf:/etc/nginx/nginx.conf:ro" nginx:1.27-alpine
+```
+
+150 请求 / 并发 6 打 `127.0.0.1:6890`（两实例各限流 60/min）：
+
+| 指标 | 数值 |
+|---|---|
+| 请求总数 | 150 |
+| 成功 200 | 60（+1 SSE 探针 = 61） |
+| 429 | 90 |
+| nginx 分发 | `192.168.65.254:6881` × 78 / `:6882` × 75（least_conn 近均匀） |
+| SSE 经 nginx（gzip） | 线缆 5,137B，解码 69,166B / 402 事件 / [DONE]，`Content-Encoding: gzip` |
+
+结论：
+- 共享限流由 Redis 生效，**LB 无需 sticky session**；
+- nginx 关闭 buffering 后 SSE 逐事件透传、gzip 正常；
+- 两台实例 `/metrics` 的请求/响应字节分别累计，可做容量观测。
