@@ -488,6 +488,105 @@ func concurrencyWindowMs(window string, now time.Time) (int64, int64, string) {
 	}
 }
 
+// writeSecondConcurrency 返回进程内秒级内存环（最近 6 小时）的并发序列。
+func (s *Server) writeSecondConcurrency(w http.ResponseWriter, fromMs, toMs int64, window string) {
+	raw := s.concur.Seconds(fromMs, toMs)
+	const maxPoints = 900
+	step := 1
+	if len(raw) > maxPoints {
+		step = int(math.Ceil(float64(len(raw)) / maxPoints))
+	}
+	points := make([]map[string]any, 0, len(raw)/step+1)
+	var totalActive, totalRequests, peak int64
+	avgs := make([]float64, 0, len(raw)/step+1)
+	for i := 0; i < len(raw); i += step {
+		end := i + step
+		if end > len(raw) {
+			end = len(raw)
+		}
+		var activeMs, pointPeak, requests int64
+		start := raw[i].Second * 1000
+		denom := int64(0)
+		for _, p := range raw[i:end] {
+			activeMs += p.ActiveMS
+			requests += p.Requests
+			if p.Peak > pointPeak {
+				pointPeak = p.Peak
+			}
+			segStart := p.Second * 1000
+			if segStart < fromMs {
+				segStart = fromMs
+			}
+			segEnd := p.Second*1000 + 1000
+			if segEnd > toMs {
+				segEnd = toMs
+			}
+			if segEnd > segStart {
+				denom += segEnd - segStart
+			}
+		}
+		avg := 0.0
+		if denom > 0 {
+			avg = float64(activeMs) / float64(denom)
+		}
+		points = append(points, map[string]any{
+			"t":        time.UnixMilli(start).UTC().Format(time.RFC3339),
+			"ts":       start,
+			"tMs":      start,
+			"activeMs": activeMs,
+			"denomMs":  denom,
+			"avg":      miscRound(avg, 2),
+			"peak":     pointPeak,
+			"max":      pointPeak,
+			"requests": requests,
+		})
+		totalActive += activeMs
+		totalRequests += requests
+		if pointPeak > peak {
+			peak = pointPeak
+		}
+		avgs = append(avgs, avg)
+	}
+	sort.Float64s(avgs)
+	p95 := 0.0
+	if len(avgs) > 0 {
+		idx := int(math.Ceil(0.95*float64(len(avgs)))) - 1
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= len(avgs) {
+			idx = len(avgs) - 1
+		}
+		p95 = avgs[idx]
+	}
+	avg := 0.0
+	if rangeMs := toMs - fromMs; rangeMs > 0 {
+		avg = float64(totalActive) / float64(rangeMs)
+	}
+	current := 0.0
+	if len(raw) > 0 {
+		current = float64(raw[len(raw)-1].Peak)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"window":      window,
+		"granularity": "second",
+		"bucketMs":    int64(step) * 1000,
+		"from":        time.UnixMilli(fromMs).UTC().Format(time.RFC3339),
+		"to":          time.UnixMilli(toMs).UTC().Format(time.RFC3339),
+		"fromMs":      fromMs,
+		"toMs":        toMs,
+		"current":     current,
+		"points":      points,
+		"summary": map[string]any{
+			"max": peak, "peak": peak, "avg": miscRound(avg, 2),
+			"p95": miscRound(p95, 2), "requests": totalRequests,
+		},
+		"secondRetentionHours": 6,
+		"minuteRetentionDays":  30,
+		"note":                 "秒级为进程内内存环（保留最近 6 小时），多实例部署时每个实例各自观测；超过 900 点按等宽秒分块合并。",
+	})
+}
+
 func (s *Server) handleConcurrency(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
@@ -503,6 +602,10 @@ func (s *Server) handleConcurrency(w http.ResponseWriter, r *http.Request) {
 		window = "2h"
 	}
 	fromMs, toMs, window := concurrencyWindowMs(window, s.now())
+	if granularityParam == "second" && s.concur != nil {
+		s.writeSecondConcurrency(w, fromMs, toMs, window)
+		return
+	}
 	const bucketMs = int64(60_000)
 
 	rows, err := miscQuery(ctx, s, `SELECT minute, active_ms, peak, requests FROM concurrency_minute

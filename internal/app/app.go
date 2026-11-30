@@ -181,15 +181,16 @@ func Boot(configPath string, opts Options) (*App, error) {
 
 	if opts.WithAdmin {
 		srv, err := admin.New(admin.Options{
-			Config:   mgr,
-			DB:       sqlDB,
-			Dialect:  dialect,
-			Auth:     a.Auth,
-			Logger:   log,
-			Review:   a.Review,
-			Store:    a.Store,
-			Notifier: a.Notify,
-			Runtime:  a.Gateway,
+			Config:      mgr,
+			DB:          sqlDB,
+			Dialect:     dialect,
+			Auth:        a.Auth,
+			Logger:      log,
+			Review:      a.Review,
+			Store:       a.Store,
+			Notifier:    a.Notify,
+			Runtime:     a.Gateway,
+			Concurrency: a.Concur,
 		})
 		if err != nil {
 			sqlDB.Close()

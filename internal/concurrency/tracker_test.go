@@ -55,3 +55,39 @@ func TestTrackerFlushesMinute(t *testing.T) {
 		t.Fatalf("rows = %d, want 1", rows)
 	}
 }
+
+func TestSecondsRing(t *testing.T) {
+	tr := New(nil, nil, nil)
+	base := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	now := base
+	tr.SetClock(func() time.Time { return now })
+
+	tr.Enter()
+	tr.Enter()
+	now = base.Add(2 * time.Second)
+	tr.Exit()
+	now = base.Add(3 * time.Second)
+	tr.Exit()
+
+	pts := tr.Seconds(base.Add(-time.Second).UnixMilli(), base.Add(5*time.Second).UnixMilli())
+	if len(pts) == 0 {
+		t.Fatal("no second buckets")
+	}
+	var requests, active, peak int64
+	for _, p := range pts {
+		requests += p.Requests
+		active += p.ActiveMS
+		if p.Peak > peak {
+			peak = p.Peak
+		}
+	}
+	if requests != 2 {
+		t.Fatalf("requests=%d want 2", requests)
+	}
+	if peak != 2 {
+		t.Fatalf("peak=%d want 2", peak)
+	}
+	if active < 5000 {
+		t.Fatalf("active=%d want >=5000", active)
+	}
+}

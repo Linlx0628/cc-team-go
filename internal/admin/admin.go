@@ -14,6 +14,7 @@ import (
 
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/biztime"
+	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/notifier"
@@ -41,6 +42,8 @@ type Options struct {
 	Notifier *notifier.Notifier
 	// Now overrides the clock (tests); defaults to biztime.Now.
 	Now func() time.Time
+	// Concurrency 提供秒级并发内存环（null 时 /api/concurrency 秒级桶不可用）。
+	Concurrency *concurrency.Tracker
 	// Logger receives operational logs (audit failures, static issues).
 	Logger *slog.Logger
 	// StaticDir is the SPA build directory served for browser routes. When
@@ -76,6 +79,7 @@ type Server struct {
 	store    *store.Store
 	notifier *notifier.Notifier
 	now      func() time.Time
+	concur   *concurrency.Tracker
 	review   *reviewRoutes
 	runtime  RuntimeStatus
 }
@@ -97,11 +101,12 @@ func New(opts Options) (*Server, error) {
 		logger = slog.Default()
 	}
 	s := &Server{
-		cfg:  opts.Config,
-		db:   opts.DB,
-		d:    opts.Dialect,
-		auth: opts.Auth,
-		log:  logger,
+		concur: opts.Concurrency,
+		cfg:    opts.Config,
+		db:     opts.DB,
+		d:      opts.Dialect,
+		auth:   opts.Auth,
+		log:    logger,
 	}
 	s.store = opts.Store
 	if s.store == nil {
