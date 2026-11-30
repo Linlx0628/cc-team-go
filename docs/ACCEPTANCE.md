@@ -1,6 +1,6 @@
 # 最终验收记录
 
-> 生成时间：2026-11-30T23:07:03+0800 ｜ 主机：Darwin 25.6.0 arm64 ｜ 失败步骤数：**0**
+> 生成时间：2026-11-30T23:10:16+0800 ｜ 主机：Darwin 25.6.0 arm64 ｜ 失败步骤数：**0**
 >
 > 由 `scripts/acceptance.sh` 自动生成；修改代码后重跑即可刷新区间。
 
@@ -11,11 +11,11 @@
 | go test ./... | PASS | ?   	cc-team-go/migrations	[no test files] |
 | 前端 typecheck | PASS | ok |
 | 前端单元测试 | PASS | ok |
-| 前端构建 | PASS | ✓ built in 1.82s |
-| golden 回放 | PASS | ok  	cc-team-go/internal/golden	1.096s |
+| 前端构建 | PASS | ✓ built in 1.60s |
+| golden 回放 | PASS | ok  	cc-team-go/internal/golden	0.508s |
 | e2e（SQLite） | PASS | ok |
 | e2e（PostgreSQL 18） | PASS | ok |
-| 出网带宽对比（JSON+SSE） | PASS | gzip=true decode_bytes= wire_bytes=0 rps= gzip=false decode_bytes= wire_bytes=0 rps=  |
+| 出网带宽对比（JSON+SSE） | PASS | gzip=true decode_bytes=12970380 wire_bytes=53160 rps=2026.5 failures=0 gzip=false decode_bytes=12970380 wire_bytes=12970380 rps=2440.1 failures=0  |
 
 ## 人工/环境验证（脚本不覆盖）
 

@@ -71,6 +71,9 @@ database:
   autoMigrate: true
 proxy:
   responseGzip: $2
+  maxConcurrentPerUser: 1000
+  rateLimitPerMinute: 100000
+  ipRateLimitPerMinute: 100000
 defaultProfileGroup: [bench]
 profiles:
   bench:
@@ -103,15 +106,17 @@ measure() { # $1 port $2 gzip
   start_server "$1" "$WORK/cfg-$1.yaml"
   local before after wire decoded out rps
   before=$(curl -s "http://127.0.0.1:$1/metrics" | awk '$1=="cc_team_http_response_bytes_total"{print $2}')
-  local stream_flag=()
-  [ "$STREAM" = 1 ] && stream_flag=(-stream)
-  out=$("$ROOT/bin/cc-load" -url "http://127.0.0.1:$1/bench/v1/messages" -key jx-bench -model big -n "${N}" -c "${C}" -max-tokens 8 "${stream_flag[@]}")
+  local stream_flag=""
+  [ "$STREAM" = 1 ] && stream_flag="-stream"
+  out=$("$ROOT/bin/cc-load" -url "http://127.0.0.1:$1/bench/v1/messages" -key jx-bench -model big -n "${N}" -c "${C}" -max-tokens 8 $stream_flag)
   after=$(curl -s "http://127.0.0.1:$1/metrics" | awk '$1=="cc_team_http_response_bytes_total"{print $2}')
   wire=$((after - before))
   decoded=$(echo "$out" | awk -F= '/body_bytes_total=/{print $2+0}')
   rps=$(echo "$out" | sed -n 's/.*throughput=\([0-9.]*\) rps.*/\1/p')
+  fails=$(echo "$out" | sed -n 's/.*failures=\([0-9]*\).*/\1/p')
   kill "$LAST_PID" 2>/dev/null || true; LAST_PID=""
-  echo "gzip=$2 decode_bytes=$decoded wire_bytes=$wire rps=$rps"
+  echo "gzip=$2 decode_bytes=$decoded wire_bytes=$wire rps=$rps failures=$fails"
+  [ "${fails:-1}" = "0" ] || { echo "   ! gzip=$2 有失败请求 (failures=$fails)" >&2; return 1; }
 }
 
 echo "== 压测（n=${N} c=${C}）=="
