@@ -649,7 +649,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	notes := []string{
 		"数据源：usage_session（token/缓存）、tool_events（工具调用/失败/文件净产出）、usage_daily（总量）；工具明细保留 90 天。",
 		"没有工具事件的会话，tool_calls/errors/files/net_lines/fail_rate/project 为 null（不补 0、不猜项目）。",
-		"会话名需要读取客户端本机会话文件，服务端无法获取，title 恒为 null。",
+		"会话名来自服务端本机 Claude/Codex 会话文件（CC_CLAUDE_PROJECTS_DIR / CC_CODEX_DIR，可选）；未找到时 title 为空。",
 	}
 	userKeys := sessionUserKeys(cfg, userParam)
 	if userParam != "" && len(userKeys) == 0 {
@@ -801,12 +801,25 @@ func (s *Server) sessionsPayload(cfg *config.Config, ctx context.Context, from, 
 		return name
 	}
 	sessionRows := make([]map[string]any, 0, shown)
+	sessIDs := make([]string, 0, shown)
 	for i := 0; i < shown; i++ {
 		v := views[i]
 		m := v.json()
 		m["userName"] = nameOf(v.agg.userKey)
 		m["user_name"] = m["userName"]
+		if id, ok := m["session"].(string); ok && id != "" {
+			sessIDs = append(sessIDs, id)
+		}
 		sessionRows = append(sessionRows, m)
+	}
+	if titles := s.titles.Lookup(sessIDs); len(titles) > 0 {
+		for _, row := range sessionRows {
+			if id, ok := row["session"].(string); ok {
+				if title, hit := titles[id]; hit {
+					row["title"] = title
+				}
+			}
+		}
 	}
 
 	userRows := make([]map[string]any, 0, len(users))

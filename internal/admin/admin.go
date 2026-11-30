@@ -81,6 +81,7 @@ type Server struct {
 	now      func() time.Time
 	concur   *concurrency.Tracker
 	review   *reviewRoutes
+	titles   *sessionTitles
 	runtime  RuntimeStatus
 }
 
@@ -122,6 +123,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s.audit = &auditor{db: opts.DB, d: opts.Dialect, store: s.store}
 	s.review = newReviewRoutes(s, opts.Review)
+	s.titles = newSessionTitles(logger)
 	s.runtime = opts.Runtime
 	if opts.StaticFS != nil {
 		s.static = newStaticFSHandler(opts.StaticFS, logger)

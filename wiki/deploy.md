@@ -189,6 +189,8 @@ sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 | `CC_PROXY_RESPONSE_GZIP` | `true`/`false`，客户端响应 gzip 开关（默认 true） |
 | `CC_LOG_LEVEL` / `CC_LOG_FORMAT` | 日志级别 / 格式 |
 | `CC_LOG_REQUEST_SAMPLE_RATE` | 访问日志采样率 0–1（0 关闭；高流量建议 0.01–0.1），字段 method/path/status/bytes/ms/ip |
+| `CC_CLAUDE_PROJECTS_DIR` | 可选，Claude Code 本机会话目录（默认 `~/.claude/projects`），用于会话标题增强 |
+| `CC_CODEX_DIR` | 可选，Codex 本机会话目录（默认 `~/.codex`），用于会话标题增强 |
 
 运行时附加（由具体角色读取，不写进 `applyEnv`）：
 
