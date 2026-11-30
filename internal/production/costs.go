@@ -26,6 +26,7 @@ type ModelCost struct {
 type CostRow struct {
 	UserKey       string      `json:"user_key"`
 	UserName      string      `json:"user_name"`
+	Profile       string      `json:"profile"`
 	ModelCost     float64     `json:"model_cost"`
 	CacheCost     float64     `json:"cache_cost"`
 	TotalCost     float64     `json:"total_cost"`
@@ -206,7 +207,14 @@ func (s *Service) Costs(ctx context.Context, from, to string) (CostsResult, erro
 		if !priced {
 			unpriced[d.key.model] = true
 		}
-		mc, _ := get(d.key.user, d.key.model)
+		mc, ua := get(d.key.user, d.key.model)
+		if prof := strings.TrimSpace(d.key.profile); prof != "" {
+			if ua.row.Profile == "" {
+				ua.row.Profile = prof
+			} else if !strings.Contains(ua.row.Profile, prof) {
+				ua.row.Profile += " / " + prof
+			}
+		}
 		mc.Input += d.in
 		mc.Output += d.out
 		mc.CacheCreation += d.cc
