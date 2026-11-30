@@ -385,7 +385,7 @@ func (g *Gateway) handleJSON(w http.ResponseWriter, r *http.Request, cfg *config
 					return nil, true
 				}
 			}
-			if gzUsed && isEncodingRejection(resp.StatusCode, respBody) {
+			if gzUsed && (isEncodingRejection(resp.StatusCode, respBody) || isGzipSuspectStatus(resp.StatusCode)) {
 				g.markGzipDisabled(cand.Name())
 				gzUsed = false
 				body = plainBody
@@ -476,7 +476,7 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, cfg *conf
 		if resp.StatusCode >= 400 {
 			data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 			_ = resp.Body.Close()
-			if gzUsed && isEncodingRejection(resp.StatusCode, data) {
+			if gzUsed && (isEncodingRejection(resp.StatusCode, data) || isGzipSuspectStatus(resp.StatusCode)) {
 				g.markGzipDisabled(cand.Name())
 				gzUsed = false
 				body = plainBody

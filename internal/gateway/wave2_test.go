@@ -578,3 +578,48 @@ func TestToolPatternCompatAutoStripsBeforeForward(t *testing.T) {
 		t.Fatalf("forwarded body still carries pattern: %s", up.at(0).Body)
 	}
 }
+
+// BigModel's FastAPI Anthropic endpoint rejects gzip request bodies with a 400
+// whose message names neither gzip nor JSON. The gateway must retry the
+// request in plaintext inside the same client call and sticky-disable gzip.
+func TestGzipDegradeOnFastAPIBodyParseError(t *testing.T) {
+	up := newMockUpstream(t, func(w http.ResponseWriter, r *http.Request, _ []byte) {
+		if r.Header.Get("Content-Encoding") == "gzip" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"detail":"There was an error parsing the body"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_gz2","model":"m","usage":{"input_tokens":11,"output_tokens":4}}`)
+	})
+	cfg := baseConfig()
+	addProfile(cfg, "p1", "p1", config.ProtocolAnthropic, up.srv.URL, "sk-real")
+	rec := &fakeRecorder{}
+	g := newTestGateway(t, cfg, Deps{Recorder: rec})
+	body := jsonBody(map[string]any{
+		"model":      "m",
+		"max_tokens": 8,
+		"messages":   []any{map[string]any{"role": "user", "content": strings.Repeat("a", 6000)}},
+	})
+	res := doJSON(t, g.Handler(), "POST", "/v1/messages", body, authHeaders("jx-a"))
+	if res.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", res.Code, res.Body.String())
+	}
+	if up.count() != 2 {
+		t.Fatalf("upstream calls=%d want 2 (gzip + plaintext retry)", up.count())
+	}
+	if got := up.at(0).Header.Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("first attempt content-encoding=%q want gzip", got)
+	}
+	if got := up.at(1).Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("retry content-encoding=%q want empty", got)
+	}
+	res = doJSON(t, g.Handler(), "POST", "/v1/messages", body, authHeaders("jx-a"))
+	if res.Code != http.StatusOK || up.count() != 3 {
+		t.Fatalf("second request status=%d calls=%d", res.Code, up.count())
+	}
+	if got := up.at(2).Header.Get("Content-Encoding"); got != "" {
+		t.Fatalf("sticky gzip disable failed: content-encoding=%q", got)
+	}
+}

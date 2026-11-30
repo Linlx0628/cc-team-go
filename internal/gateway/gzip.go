@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"net/http"
 	"regexp"
 	"time"
 )
@@ -18,7 +19,7 @@ const (
 
 // encodingRejectionRe recognises an upstream complaining about the request
 // Content-Encoding instead of the JSON payload.
-var encodingRejectionRe = regexp.MustCompile(`(?i)content-encoding|gzip|gunzip|decompress|invalid json|malformed|无法解析|编码|解压`)
+var encodingRejectionRe = regexp.MustCompile(`(?i)content-encoding|gzip|gunzip|decompress|invalid[_ ]?json|malformed|error parsing the body|parsing the body|无法解析|编码|解压`)
 
 func (g *Gateway) gzipDisabled(profile string) bool {
 	raw, ok := g.deps.State.Get(context.Background(), stKey("gzip", profile))
@@ -50,6 +51,20 @@ func gzipRequestBody(body []byte) ([]byte, bool) {
 		return body, false
 	}
 	return buf.Bytes(), true
+}
+
+// isGzipSuspectStatus reports statuses where a compressed request body may be
+// the cause of the rejection. Used as a last-resort fallback: some upstreams
+// (FastAPI relays such as BigModel) answer 400 with an opaque message like
+// {"detail":"There was an error parsing the body"} that names neither gzip nor
+// JSON, so pattern matching alone is not enough.
+func isGzipSuspectStatus(status int) bool {
+	switch status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge,
+		http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }
 
 // isEncodingRejection reports whether an upstream error status looks like a
