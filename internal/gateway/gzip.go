@@ -19,7 +19,7 @@ const (
 
 // encodingRejectionRe recognises an upstream complaining about the request
 // Content-Encoding instead of the JSON payload.
-var encodingRejectionRe = regexp.MustCompile(`(?i)content-encoding|gzip|gunzip|decompress|invalid[_ ]?json|malformed|error parsing the body|parsing the body|无法解析|编码|解压`)
+var encodingRejectionRe = regexp.MustCompile(`(?i)content-encoding|gzip|gunzip|decompress|invalid[_ ]?json|malformed|error parsing the body|parsing the body|failed to parse|parse the request body|parse input body|无法解析|编码|解压`)
 
 // compressProbeBody gzips the small probe payload unconditionally (the size
 // gate in gzipRequestBody would skip it).

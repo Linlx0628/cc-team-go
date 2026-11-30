@@ -130,7 +130,13 @@ func (g *Gateway) shouldCompressRequest(cand Candidate) bool {
 // gzipProbeConcurrent and guarded by a shared SetNX lease so a multi-instance
 // deployment probes once instead of once per replica. Failure to take the
 // semaphore just means the next request will try again; requests never block.
-func (g *Gateway) startGzipProbe(cand Candidate) {
+func (g *Gateway) startGzipProbe(cand Candidate) { g.spawnGzipProbe(cand, false) }
+
+// startGzipProbeBlocking is used by warm-up: it waits for a probe slot instead
+// of dropping the profile, so every auto profile eventually gets a verdict.
+func (g *Gateway) startGzipProbeBlocking(cand Candidate) { g.spawnGzipProbe(cand, true) }
+
+func (g *Gateway) spawnGzipProbe(cand Candidate, wait bool) {
 	name := cand.Name()
 	if name == "" || cand.Profile == nil {
 		return
@@ -138,11 +144,15 @@ func (g *Gateway) startGzipProbe(cand Candidate) {
 	if _, loaded := g.gzipProbing.LoadOrStore(name, struct{}{}); loaded {
 		return
 	}
-	select {
-	case g.gzipProbeSem <- struct{}{}:
-	default:
-		g.gzipProbing.Delete(name)
-		return
+	if wait {
+		g.gzipProbeSem <- struct{}{}
+	} else {
+		select {
+		case g.gzipProbeSem <- struct{}{}:
+		default:
+			g.gzipProbing.Delete(name)
+			return
+		}
 	}
 	if g.deps.State != nil {
 		locked := g.deps.State.SetNX(context.Background(), stKey("gzip", "probe", name), "1", 90*time.Second)
@@ -302,6 +312,7 @@ func (g *Gateway) WarmUpstreamGzipProbes() {
 	if cfg == nil {
 		return
 	}
+	var cands []Candidate
 	for name, p := range cfg.Profiles {
 		if p == nil {
 			continue
@@ -314,6 +325,11 @@ func (g *Gateway) WarmUpstreamGzipProbes() {
 		if g.UpstreamGzipMode(cand) != "auto" {
 			continue
 		}
-		g.startGzipProbe(cand)
+		cands = append(cands, cand)
 	}
+	go func() {
+		for _, cand := range cands {
+			g.startGzipProbeBlocking(cand)
+		}
+	}()
 }
