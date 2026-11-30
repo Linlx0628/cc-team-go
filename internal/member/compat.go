@@ -3,9 +3,11 @@ package member
 import (
 	"context"
 	"math"
+	"time"
 
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/points"
+	"cc-team-go/internal/quota"
 	"cc-team-go/internal/store"
 )
 
@@ -82,8 +84,10 @@ func legacyPoints(cfg *config.Config, p map[string]any) map[string]any {
 		"unitTokens":           points.Unit,
 		"cacheReadFactor":      pointFactor(cfg.PointSettings.CacheReadFactor, 0.1),
 		"cacheWriteFactor":     pointFactor(cfg.PointSettings.CacheWriteFactor, 0.01),
-		"projectedExhaustDate": nil,
-		"avgDailyPoints":       0,
+		"usedWeightedTokens":   asInt64(p["usedWeightedTokens"]),
+		"projectedExhaustDate": p["projectedExhaustDate"],
+		"avgDailyPoints":       asFloat(p["avgDailyPoints"]),
+		"periodElapsedDays":    asInt64(p["periodElapsedDays"]),
 	}
 }
 
@@ -114,13 +118,73 @@ func (s *Server) legacyPreferredProfiles(ctx context.Context, cfg *config.Config
 		}
 		return map[string]any{"suffix": suffix, "name": name, "active": true}
 	}
+	plans := s.preferredPlans(cfg, m)
 	return map[string]any{
 		"anthropic":       item(pref.PreferredAnthropic),
 		"responses":       item(pref.PreferredResponses),
 		"selfSelect":      pointsMode(cfg, m.Key) && cfg.PointSettings.AllowSelfSelect,
 		"pointsMode":      pointsMode(cfg, m.Key),
 		"allowSelfSelect": cfg.PointSettings.AllowSelfSelect,
+		"plans":           plans,
 	}
+}
+
+// preferredPlans lists the selectable plans per protocol with the display
+// name, the peak/off-peak multipliers, the limit and the direct-connect URL so
+// the member picker never has to show a bare suffix.
+func (s *Server) preferredPlans(cfg *config.Config, m *memberSession) map[string][]map[string]any {
+	now := time.Now()
+	pointsOn := pointsMode(cfg, m.Key)
+	out := map[string][]map[string]any{
+		string(config.ProtocolAnthropic): {},
+		string(config.ProtocolResponses): {},
+	}
+	for _, p := range s.profilesFor(cfg, m, "") {
+		if pointsOn && !p.PointsEligible {
+			continue
+		}
+		peak, offPeak := p.PeakQuotaRate, p.OffPeakQuotaRate
+		if peak <= 0 {
+			peak = 1
+		}
+		if offPeak <= 0 {
+			offPeak = 1
+		}
+		pointPeak, pointOffPeak := p.PointPeakRate, p.PointOffPeakRate
+		if pointPeak <= 0 {
+			pointPeak = 1
+		}
+		if pointOffPeak <= 0 {
+			pointOffPeak = 1
+		}
+		direct := ""
+		if m.BaseURL != "" && p.Suffix != "" {
+			direct = m.BaseURL + "/" + p.Suffix
+		}
+		row := map[string]any{
+			"suffix":             p.Suffix,
+			"name":               p.Name,
+			"protocol":           string(p.Protocol),
+			"isDefault":          p.IsDefault,
+			"billingType":        p.BillingType,
+			"pointsEligible":     p.PointsEligible,
+			"peak":               peak,
+			"offPeak":            offPeak,
+			"pointPeak":          pointPeak,
+			"pointOffPeak":       pointOffPeak,
+			"cacheReadQuotaRate": p.CacheReadQuotaRate,
+			"limit":              poolLimitFor(cfg, p.QuotaPool, m.Key),
+			"userLimit":          profileLimit(p, m.Key),
+			"quotaPool":          p.QuotaPool,
+			"quotaPoolLabel":     poolLabel(cfg, p.QuotaPool),
+			"inPeak":             quota.IsPeak(p.PeakHours, now),
+			"tags":               p.PointTags,
+			"directUrl":          direct,
+		}
+		key := string(p.Protocol)
+		out[key] = append(out[key], row)
+	}
+	return out
 }
 
 func asInt64(v any) int64 {

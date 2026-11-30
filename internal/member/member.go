@@ -114,6 +114,9 @@ type memberSession struct {
 	Key   string
 	Name  string
 	Super bool
+	// BaseURL is the request origin (scheme://host), used to render the
+	// per-plan direct-connect address in the preferred-plan picker.
+	BaseURL string
 }
 
 func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -142,12 +145,37 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 			writeError(w, http.StatusUnauthorized, "member_unauthorized", memberAuthError)
 			return
 		}
-		ctx := context.WithValue(r.Context(), memberCtxKey{}, &memberSession{Key: key, Name: m.Name, Super: m.Super})
+		ctx := context.WithValue(r.Context(), memberCtxKey{}, &memberSession{Key: key, Name: m.Name, Super: m.Super, BaseURL: requestBaseURL(r)})
 		next(w, r.WithContext(ctx))
 	}
 }
 
 const memberAuthError = "认证失败：请提供有效的虚拟Key (Authorization: Bearer jx-...)"
+
+// requestBaseURL recovers the public origin, honouring the reverse-proxy
+// headers this deployment sets (X-Forwarded-Proto / X-Forwarded-Host).
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if v := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); v != "" {
+		if i := strings.IndexByte(v, ','); i >= 0 {
+			v = v[:i]
+		}
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			scheme = v
+		}
+	}
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = r.Host
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
 
 func memberOf(r *http.Request) *memberSession {
 	m, _ := r.Context().Value(memberCtxKey{}).(*memberSession)
@@ -298,6 +326,14 @@ type quotaSnapshot struct {
 	Remaining int64       `json:"remaining"`
 	Pct       float64     `json:"pct"`
 	Pools     []poolQuota `json:"pools"`
+	// Today's raw (unweighted) token volume and cache reads; the difference to
+	// Used is what the weighted conversion added or discounted.
+	RawUsed   int64  `json:"rawUsed"`
+	CacheRead int64  `json:"cacheRead"`
+	Bonus     int64  `json:"bonus,omitempty"`
+	ResetAt   string `json:"resetAt,omitempty"`
+	// ResetApplied reports an admin reset within today (quota judged from zero).
+	ResetApplied bool `json:"resetApplied,omitempty"`
 }
 
 // quotaView aggregates today's quota usage across the member's pools. A profile
@@ -329,6 +365,9 @@ func (s *Server) quotaView(ctx context.Context, cfg *config.Config, m *memberSes
 		for _, p := range noPool {
 			groupLimit += profileLimit(p, m.Key)
 		}
+		out.RawUsed += usage.Raw
+		out.CacheRead += usage.CacheRead
+		s.collectQuotaOps(ctx, m.Key, "", &out)
 		pq := poolQuota{Name: "", Label: "（无额度池）", Limit: groupLimit, Used: usage.Used, Unlimited: groupLimit <= 0}
 		if !pq.Unlimited {
 			limit += groupLimit
@@ -345,6 +384,9 @@ func (s *Server) quotaView(ctx context.Context, cfg *config.Config, m *memberSes
 		if err != nil {
 			return out, err
 		}
+		out.RawUsed += usage.Raw
+		out.CacheRead += usage.CacheRead
+		s.collectQuotaOps(ctx, m.Key, name, &out)
 		pq := poolQuota{Name: name, Label: poolLabel(cfg, name), Limit: poolLimitFor(cfg, name, m.Key), Used: usage.Used}
 		if pq.Limit <= 0 {
 			pq.Unlimited = true
@@ -371,6 +413,23 @@ func (s *Server) quotaView(ctx context.Context, cfg *config.Config, m *memberSes
 		}
 	}
 	return out, nil
+}
+
+// collectQuotaOps folds today's temporary bonus and admin reset into the
+// snapshot. A reset is reported when the pool recorded a reset timestamp for
+// today; the latest timestamp wins.
+func (s *Server) collectQuotaOps(ctx context.Context, userKey, pool string, out *quotaSnapshot) {
+	ops, ok, err := s.st.GetQuotaDailyOps(ctx, pool, userKey, todayDate())
+	if err != nil || !ok {
+		return
+	}
+	out.Bonus += ops.Bonus
+	if strings.TrimSpace(ops.ResetTime) != "" {
+		out.ResetApplied = true
+		if ops.ResetTime > out.ResetAt {
+			out.ResetAt = ops.ResetTime
+		}
+	}
 }
 
 // --- points helpers -------------------------------------------------------
@@ -410,6 +469,19 @@ func pointWindow(period string) (startDate, endDate string) {
 // --- time helpers ---------------------------------------------------------
 
 func todayDate() string { return biztime.Date(biztime.Now()) }
+
+// daysBetween returns the whole-day distance b-a (0 when either date is bad).
+func daysBetween(a, b string) int {
+	ta, err := biztime.ParseDate(a)
+	if err != nil {
+		return 0
+	}
+	tb, err := biztime.ParseDate(b)
+	if err != nil {
+		return 0
+	}
+	return int(tb.Sub(ta).Hours() / 24)
+}
 
 func addDays(date string, n int) string {
 	t, err := biztime.ParseDate(date)

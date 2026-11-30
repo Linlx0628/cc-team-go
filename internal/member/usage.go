@@ -2,6 +2,7 @@ package member
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -123,6 +124,11 @@ func (s *Server) handleMyUsage(w http.ResponseWriter, r *http.Request) {
 			"reason":    "产出画像依赖产出事件表迁移，当前版本暂未开放",
 		}
 	}
+	// Legacy attached the 30-day point statistics to every section while points
+	// mode was enabled; the points page and the analysis page both read it.
+	if pointsMode(cfg, m.Key) {
+		payload["pointStats"] = s.memberPointStats(ctx, cfg, m, profiles, todayDate())
+	}
 	for k, v := range s.compatExtras(ctx, cfg, m) {
 		payload[k] = v
 	}
@@ -240,9 +246,96 @@ func (s *Server) buildOverview(ctx context.Context, payload map[string]any, cfg 
 	payload["hourly"] = usage.Hourly
 	payload["cache"] = map[string]any{"cacheRead": cacheRead, "cacheWrite": cacheWrite, "hitRate": hitRate}
 	payload["quota"] = qs
+	if notices := s.quotaNotices(ctx, cfg, m, qs); len(notices) > 0 {
+		payload["quotaNotice"] = notices
+	}
 	if includeHeatmap {
 		payload["heatmap"] = s.buildHeatmap(ctx, m, profiles)
 	}
+}
+
+// quotaNotices derives the legacy #qNotice banners from the quota snapshot:
+// temporary add-on, weighted conversion, admin reset and (in points mode) an
+// exhausted budget or a nearly-exhausted team pool.
+func (s *Server) quotaNotices(ctx context.Context, cfg *config.Config, m *memberSession, qs quotaSnapshot) []map[string]any {
+	notices := make([]map[string]any, 0, 4)
+	if pointsMode(cfg, m.Key) {
+		if budget := pointBudgetFor(cfg, m.Key); budget != nil {
+			period := pointPeriod(cfg, budget)
+			startDate, endDate := pointWindow(period)
+			totals, err := s.st.SumPointUsage(ctx, m.Key, period, startDate, endDate)
+			if err == nil {
+				baseline := int64(0)
+				if ops, ok, err := s.st.GetPointPeriodOps(ctx, m.Key, startDate); err == nil && ok {
+					baseline = ops.ResetBaselineWeighted
+				}
+				usedWeighted := maxInt64(0, totals.BillingWeightedTokens-baseline)
+				usedPoints := round2(points.FromBilling(usedWeighted))
+				grantPoints := int64(0)
+				if grants, err := s.st.ListPointGrants(ctx, store.PointGrantFilter{UserKey: m.Key, ActiveAt: isoMillis(time.Now())}); err == nil {
+					for _, g := range grants {
+						grantPoints += g.Points
+					}
+				}
+				budgetPoints := budget.BudgetPoints + grantPoints
+				if budgetPoints > 0 && usedPoints >= float64(budgetPoints) {
+					notices = append(notices, map[string]any{
+						"kind":  "points_exhausted",
+						"tone":  "bad",
+						"title": "本期点数已用完",
+						"text": "本期已用 " + fmtPoints(usedPoints) + " 点，预算 " + fmtPoints(float64(budgetPoints)) +
+							" 点，已超出 " + fmtPoints(usedPoints-float64(budgetPoints)) + " 点。点数模式下请联系管理员调整预算，或改用倍率更低的模型。",
+					})
+				}
+				if qs.Limit > 0 && qs.Pct >= 80 {
+					notices = append(notices, map[string]any{
+						"kind":  "pool_guardrail",
+						"tone":  "warn",
+						"title": "团队池护栏接近上限",
+						"text": "团队池本期已用 " + fmtTokens(qs.Used) + " / " + fmtTokens(qs.Limit) +
+							"，剩余 " + fmtTokens(qs.Remaining) + "。个人点数仍按预算扣减，但池耗尽后将无法发起请求。",
+					})
+				}
+			}
+		}
+	}
+	if qs.Limit > 0 && qs.Bonus > 0 {
+		text := "为你追加 +" + fmtTokens(qs.Bonus) + " 临时额度，今日总额度 " + fmtTokens(qs.Limit) +
+			"（基础 " + fmtTokens(qs.Limit-qs.Bonus) + " + 临时 " + fmtTokens(qs.Bonus) + "）。临时额度明日零点自动恢复为基础额度，无需任何操作。"
+		notices = append(notices, map[string]any{
+			"kind":  "bonus",
+			"tone":  "accent",
+			"title": "今日临时加量已生效",
+			"text":  text,
+		})
+	}
+	if qs.RawUsed > 0 && qs.Used != qs.RawUsed {
+		delta := qs.RawUsed - qs.Used
+		verb := "已为你减免 " + fmtTokens(delta) + " 额度"
+		if delta < 0 {
+			verb = "已为你加收 " + fmtTokens(-delta) + " 额度"
+		}
+		cacheRead := ""
+		if qs.CacheRead > 0 {
+			cacheRead = "，其中缓存命中 " + fmtTokens(qs.CacheRead)
+		}
+		notices = append(notices, map[string]any{
+			"kind":  "weighted",
+			"tone":  "plain",
+			"title": "计权折算生效",
+			"text": "今日实际使用 " + fmtTokens(qs.RawUsed) + " tokens（输入+输出）" + cacheRead +
+				"，计入配额 " + fmtTokens(qs.Used) + "，" + verb + "。",
+		})
+	}
+	if qs.ResetApplied {
+		notices = append(notices, map[string]any{
+			"kind":  "reset",
+			"tone":  "accent",
+			"title": "今日用量已被管理员重置",
+			"text":  "配额已恢复满额，可立即继续使用。下方「今日用量」等统计数字仍为今日实际消耗（统计报表保留），配额判定已从重置时刻重新计算。",
+		})
+	}
+	return notices
 }
 
 func (s *Server) buildHeatmap(ctx context.Context, m *memberSession, profiles []*config.Profile) map[string]any {
@@ -255,16 +348,51 @@ func (s *Server) buildHeatmap(ctx context.Context, m *memberSession, profiles []
 		To:       end,
 	})
 	if err != nil {
-		return map[string]any{"startDate": begin, "endDate": end, "days": []any{}}
-	}
-	days := make([]map[string]any, 0, len(usage.Trend))
-	for _, d := range usage.Trend {
-		if d.Total == 0 && d.Requests == 0 {
-			continue
+		return map[string]any{
+			"startDate": begin,
+			"endDate":   end,
+			"days":      []any{},
+			"summary":   map[string]any{"activeDays": 0, "totalTokens": int64(0), "longestStreak": 0},
 		}
-		days = append(days, map[string]any{"date": d.Date, "total": d.Total, "requests": d.Requests})
 	}
-	return map[string]any{"startDate": begin, "endDate": end, "days": days}
+	// Every date in the window is emitted, including zeros: the frontend lays
+	// cells out by date, so dropping empty days shifted the whole grid.
+	days := make([]map[string]any, 0, len(usage.Trend))
+	activeDays := 0
+	totalTokens := int64(0)
+	streak, longest := 0, 0
+	maxDay := int64(0)
+	maxDate := ""
+	for _, d := range usage.Trend {
+		days = append(days, map[string]any{"date": d.Date, "total": d.Total, "requests": d.Requests})
+		if d.Total > 0 {
+			activeDays++
+			streak++
+			if streak > longest {
+				longest = streak
+			}
+		} else {
+			streak = 0
+		}
+		totalTokens += d.Total
+		if d.Total > maxDay {
+			maxDay = d.Total
+			maxDate = d.Date
+		}
+	}
+	var peakDay any
+	if maxDate != "" && maxDay > 0 {
+		peakDay = map[string]any{"date": maxDate, "total": maxDay}
+	}
+	summary := map[string]any{
+		"activeDays":    activeDays,
+		"totalTokens":   totalTokens,
+		"longestStreak": longest,
+	}
+	if peakDay != nil {
+		summary["maxDay"] = peakDay
+	}
+	return map[string]any{"startDate": begin, "endDate": end, "days": days, "summary": summary}
 }
 
 // --- analysis -------------------------------------------------------------
@@ -297,7 +425,8 @@ func (s *Server) buildAnalysis(ctx context.Context, payload map[string]any, cfg 
 		"billingWeightedTokens": pointsTotals.BillingWeightedTokens,
 		"requests":              pointsTotals.Requests,
 	}
-	payload["note"] = "方案级统计将在方案汇总接口迁移后补齐"
+	payload["profileStats"] = s.analysisProfileStats(ctx, m, profiles, start, end, usage.Today.Date)
+	payload["modelRows"] = s.analysisModelRows(ctx, cfg, m, profiles, start, end)
 }
 
 // --- points ---------------------------------------------------------------
@@ -338,6 +467,20 @@ func (s *Server) pointsPayload(ctx context.Context, cfg *config.Config, m *membe
 	usedPoints := round2(points.FromBilling(usedWeighted))
 	totalPoints := float64(budgetPoints + grantPoints)
 	remaining := round2(totalPoints - usedPoints)
+	// Burn-down projection: average daily spend since the period opened.
+	today := todayDate()
+	elapsedDays := daysBetween(startDate, today) + 1
+	if elapsedDays < 1 {
+		elapsedDays = 1
+	}
+	avgDailyPoints := round2(usedPoints / float64(elapsedDays))
+	var projectedExhaust any
+	if avgDailyPoints > 0 && remaining > 0 {
+		daysLeft := int(math.Ceil(remaining / avgDailyPoints))
+		if daysLeft <= 3650 {
+			projectedExhaust = addDays(today, daysLeft)
+		}
+	}
 
 	checkin, err := s.checkinStatus(ctx, cfg, m)
 	if err != nil {
@@ -360,6 +503,9 @@ func (s *Server) pointsPayload(ctx context.Context, cfg *config.Config, m *membe
 		"totalPoints":           totalPoints,
 		"remainingPoints":       remaining,
 		"resetBaselineWeighted": baseline,
+		"avgDailyPoints":        avgDailyPoints,
+		"periodElapsedDays":     elapsedDays,
+		"projectedExhaustDate":  projectedExhaust,
 		"checkin":               checkin,
 		"grants":                grants,
 		"selfSelect":            enabled && cfg.PointSettings.AllowSelfSelect,

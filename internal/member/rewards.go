@@ -441,6 +441,7 @@ func (s *Server) handlePreferredProfileGet(w http.ResponseWriter, r *http.Reques
 		"pointsMode":      pointsMode(cfg, m.Key),
 		"allowSelfSelect": cfg.PointSettings.AllowSelfSelect,
 		"preferred":       preferred,
+		"plans":           s.preferredPlans(cfg, m),
 	})
 }
 
@@ -545,14 +546,7 @@ func (s *Server) handleMyActivity(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- production agent profile --------------------------------------------
-
-func (s *Server) handleProductionMe(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"available": false,
-		"reason":    "产出画像依赖产出事件表迁移，当前版本暂未开放",
-		"range":     r.URL.Query().Get("range"),
-	})
-}
+// handleProductionMe lives in production.go.
 
 // --- small helpers --------------------------------------------------------
 
