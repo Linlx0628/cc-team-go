@@ -664,9 +664,9 @@ start_alt_server() { # start_alt_server DSN PORT LABEL -> sets ALT_PID/ALT_URL
 import re, sys
 path, dsn, port = sys.argv[1], sys.argv[2], sys.argv[3]
 text = open(path, encoding="utf-8").read()
-text = re.sub(r'(?ms)^database:\n(?:  .*\n)+', 'database:\n  driver: postgres\n  dsn: "%s"\n  maxOpenConns: 8\n  maxIdleConns: 4\n  autoMigrate: true\n' % dsn, text)
+text = re.sub(r'(?m)^database:\n(?:  [^\n]*\n)+', 'database:\n  driver: postgres\n  dsn: "%s"\n  maxOpenConns: 8\n  maxIdleConns: 4\n  autoMigrate: true\n' % dsn, text)
 text = re.sub(r'(?m)^port: \d+$', 'port: %s' % port, text)
-text = re.sub(r'(?m)^(  listen: "127\.0\.0\.1:)\d+"$', r'\g<1>%s"' % port, text)
+text = re.sub(r'(?m)^(\s*listen:\s*)"?127\.0\.0\.1:\d+"?$', lambda m: m.group(1) + '"127.0.0.1:%s"' % port, text)
 open(path, "w", encoding="utf-8").write(text)
 PY
   ( cd "$dir" && exec env CC_WEB_DIR="$WORK/web" CC_WIKI_DIR="$REPO/wiki" \
@@ -708,17 +708,42 @@ test_postgres() {
       sleep 0.5
     done
     if ! docker exec "$pg_name" pg_isready -U postgres -d cc_team >/dev/null 2>&1; then
+      echo "--- postgres container diagnostics ---" >&2
+      docker ps -a --filter "name=$pg_name" 2>&1 | tail -2 >&2
+      docker logs "$pg_name" 2>&1 | tail -10 >&2
       skip "postgres multi-db" "postgres container did not become ready"
       return
     fi
+    # pg_isready 只说明容器内可用；等待宿主机端口真正可连（首次初始化偶发 EOF）。
+    if ! python3 - "$pg_port" <<'PYWAIT'
+import socket, sys, time
+port = int(sys.argv[1]); deadline = time.time() + 30
+while time.time() < deadline:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            sys.exit(0)
+    except OSError:
+        time.sleep(0.5)
+sys.exit(1)
+PYWAIT
+    then
+      skip "postgres multi-db" "postgres host port did not accept connections"
+      return
+    fi
+    sleep 1
     dsn="postgres://postgres:cc@127.0.0.1:$pg_port/cc_team?sslmode=disable"
     pass "postgres container ready"
   fi
 
-  local alt_port
-  alt_port="$(free_port)"
+  local alt_port attempt ok=0
   ALT_PID=""; ALT_URL=""
-  if ! start_alt_server "$dsn" "$alt_port" "postgres instance"; then return; fi
+  for attempt in 1 2 3; do
+    alt_port="$(free_port)"
+    if start_alt_server "$dsn" "$alt_port" "postgres instance"; then ok=1; break; fi
+    # 重试一次：端口竞态或 PG 首次初始化偶发 EOF。
+    sleep 1
+  done
+  [ "$ok" = 1 ] || return
   pass "postgres cc-team healthy"
 
   local old_base="$BASE_URL"
