@@ -1,0 +1,61 @@
+# CC Team 反向代理示例（Nginx）
+# 目标：HTTP/2 + keepalive + 正确压缩 + SSE 不缓冲。
+# 用法：把 upstream 地址改成实际 cc-team 监听地址，放入 conf.d 并 reload。
+# 注意：网关自身已对 /api/* 做 gzip 与 ETag/304、对静态资源做预压缩；
+#      这里只对默认未压缩的页面/兜底响应做压缩，避免重复压缩。
+
+# WebSocket 所需的 Connection 头映射（放在 http {} 或 conf.d 顶层）
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ""      "";
+}
+
+upstream cc_team {
+    server 127.0.0.1:6789;
+    keepalive 128;
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name cc-team.example.com;
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+
+    # 大 prompt（Claude Code 上下文）与上传预算
+    client_max_body_size 64m;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+
+    # 静态资源：网关已带 immutable 与内容哈希，反代直接透传并做长缓存
+    location /assets/ {
+        proxy_pass http://cc_team;
+        proxy_cache off;
+        expires 7d;
+        add_header Cache-Control "public, max-age=604800, immutable";
+    }
+
+    # SSE / WS：禁止缓冲与压缩，否则流式会被攒批
+    location ~ ^/(v1|.+)/v1/(messages|responses)$ {
+        proxy_pass http://cc_team;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_set_header Accept-Encoding "";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        # WebSocket compact（GET /v1/responses upgrade）
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+
+    # MCP / 控制面 / 成员 API：走 keepalive，压缩交给网关
+    location / {
+        proxy_pass http://cc_team;
+        proxy_read_timeout 300s;
+    }
+}
