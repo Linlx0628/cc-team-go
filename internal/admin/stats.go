@@ -807,6 +807,16 @@ func statsPred(where string) string {
 }
 
 // profileSummaries combines config with today's usage per profile.
+// groupPos reports whether name is in group and its 1-based position.
+func groupPos(group []string, name string) (bool, int) {
+	for i, member := range group {
+		if member == name {
+			return true, i + 1
+		}
+	}
+	return false, 0
+}
+
 func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now time.Time) []map[string]any {
 	today := biztime.Date(now)
 	todayTokens := map[string]int64{}
@@ -854,12 +864,27 @@ func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now t
 		if s.runtime != nil {
 			inflight, breakerState, cooldown = s.runtime.ProfileRuntime(sfx)
 		}
+		inGroup, groupOrder := groupPos(cfg.DefaultProfileGroup, profileName(p))
+		inRespGroup, respGroupOrder := groupPos(cfg.ResponsesProfileGroup, profileName(p))
 		out = append(out, map[string]any{
 			"name":                     profileName(p),
 			"suffix":                   sfx,
 			"protocol":                 string(p.Protocol),
 			"isDefault":                p.IsDefault,
+			"isResponsesDefault":       p.Protocol == config.ProtocolResponses && p.IsDefault,
 			"billingType":              string(p.BillingType),
+			"upstream":                 sanitizeUpstream(p.Upstream),
+			"userCount":                len(p.Users),
+			"pointsEligible":           p.PointsEligible,
+			"pointTags":                p.PointTags,
+			"peakHours":                p.PeakHours,
+			"peakQuotaRate":            p.PeakQuotaRate,
+			"offPeakQuotaRate":         p.OffPeakQuotaRate,
+			"modelQuotaRates":          p.ModelQuotaRates,
+			"inDefaultGroup":           inGroup,
+			"groupOrder":               groupOrder,
+			"inResponsesGroup":         inRespGroup,
+			"responsesGroupOrder":      respGroupOrder,
 			"todayTokens":              todayTokens[sfx],
 			"todayRequests":            todayRequests[sfx],
 			"lastActive":               last,
