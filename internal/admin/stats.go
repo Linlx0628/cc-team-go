@@ -823,22 +823,50 @@ func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now t
 		}
 		rows.Close()
 	}
+	lastActive := map[string]string{}
+	laRows, err := s.db.QueryContext(ctx, s.d.Rebind(`SELECT profile, MAX(last_active) FROM users GROUP BY profile`))
+	if err == nil {
+		for laRows.Next() {
+			var profile, at string
+			if laRows.Scan(&profile, &at) == nil {
+				lastActive[profile] = at
+			}
+		}
+		laRows.Close()
+	}
+	const activeWindow = 5 * time.Minute
 	out := []map[string]any{}
 	for _, p := range cfg.Profiles {
 		if p == nil {
 			continue
 		}
 		sfx := profileSuffix(p)
+		last := lastActive[sfx]
+		active := false
+		if last != "" {
+			if t, err := time.Parse("2006-01-02T15:04:05.000Z", last); err == nil {
+				active = now.Sub(t) <= activeWindow
+			}
+		}
+		inflight := 0
+		breakerState := "closed"
+		cooldown := 0
+		if s.runtime != nil {
+			inflight, breakerState, cooldown = s.runtime.ProfileRuntime(sfx)
+		}
 		out = append(out, map[string]any{
-			"name":          profileName(p),
-			"suffix":        sfx,
-			"protocol":      string(p.Protocol),
-			"isDefault":     p.IsDefault,
-			"billingType":   string(p.BillingType),
-			"todayTokens":   todayTokens[sfx],
-			"todayRequests": todayRequests[sfx],
-			"active":        false,
-			"inflight":      0,
+			"name":                     profileName(p),
+			"suffix":                   sfx,
+			"protocol":                 string(p.Protocol),
+			"isDefault":                p.IsDefault,
+			"billingType":              string(p.BillingType),
+			"todayTokens":              todayTokens[sfx],
+			"todayRequests":            todayRequests[sfx],
+			"lastActive":               last,
+			"active":                   active,
+			"inflight":                 inflight,
+			"breakerState":             breakerState,
+			"breakerCooldownRemaining": cooldown,
 		})
 	}
 	return out

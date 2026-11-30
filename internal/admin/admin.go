@@ -52,6 +52,16 @@ type Options struct {
 	// Review is the code-review service. When nil the code-review endpoints
 	// answer 503 code_review_unavailable instead of crashing the admin server.
 	Review *review.Service
+	// Runtime exposes live per-profile state (in-flight requests, breaker).
+	// When nil the profile summaries report static zero values.
+	Runtime RuntimeStatus
+}
+
+// RuntimeStatus is the data-plane's live status surface consumed by the admin
+// 方案中心. Implemented by gateway.Gateway; kept as an interface so the control
+// plane never imports the data-plane package.
+type RuntimeStatus interface {
+	ProfileRuntime(suffix string) (inflight int, breakerState string, cooldownSeconds int)
 }
 
 // Server is the control-plane HTTP handler set.
@@ -67,6 +77,7 @@ type Server struct {
 	notifier *notifier.Notifier
 	now      func() time.Time
 	review   *reviewRoutes
+	runtime  RuntimeStatus
 }
 
 // New validates the options and builds the control-plane server.
@@ -106,6 +117,7 @@ func New(opts Options) (*Server, error) {
 	}
 	s.audit = &auditor{db: opts.DB, d: opts.Dialect, store: s.store}
 	s.review = newReviewRoutes(s, opts.Review)
+	s.runtime = opts.Runtime
 	if opts.StaticFS != nil {
 		s.static = newStaticFSHandler(opts.StaticFS, logger)
 	} else {

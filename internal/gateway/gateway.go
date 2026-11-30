@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"cc-team-go/internal/config"
@@ -21,6 +22,7 @@ type Gateway struct {
 	deps        Deps
 	client      *http.Client
 	sticky      *stickyLRU
+	runtime     runtimeCounters
 }
 
 // New builds a Gateway. cfgProvider is called per request (it may return a new
@@ -31,6 +33,7 @@ func New(cfgProvider func() *config.Config, deps Deps) (*Gateway, error) {
 		return nil, errors.New("gateway: cfgProvider is required")
 	}
 	g := &Gateway{cfgProvider: cfgProvider, deps: deps, sticky: newStickyLRU()}
+	g.runtime.m = map[string]*atomic.Int64{}
 	if g.deps.Clock == nil {
 		g.deps.Clock = time.Now
 	}

@@ -179,6 +179,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Review:   a.Review,
 			Store:    a.Store,
 			Notifier: a.Notify,
+			Runtime:  a.Gateway,
 		})
 		if err != nil {
 			sqlDB.Close()

@@ -261,6 +261,8 @@ func (g *Gateway) executeCandidate(w http.ResponseWriter, r *http.Request, cfg *
 	if cand.Profile == nil {
 		return &candidateFailure{kind: "proxy", status: http.StatusBadGateway, message: "网关内部错误：空方案候选。"}, false
 	}
+	leave := g.enterProfile(cand.Suffix)
+	defer leave()
 	now := g.now()
 	resolved := resolveModelAlias(cand.Profile, rc.Model, now)
 	body := rc.Body
