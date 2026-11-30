@@ -78,10 +78,29 @@
 
 ## 6. 后续 backlog（按收益排序）
 
-1. **上游请求体压缩**：≥16 KB 的 prompt 以 gzip 上传；遇到 400/415 自动明文重试并按上游粘性禁用 6h
+1. ~~**上游请求体压缩**~~：实测 DeepSeek 等上游拒绝 gzip 请求体（400），不启用；见下文「上游请求体压缩」小节
    （旧 Node 版已有该机制，可移植）。可再省 50%+ 上行，尤其大仓库上下文场景。
 2. **SSE 增量统计/日志降噪**：当前逐请求写 JSONL 日志（本地磁盘，不占外网），可改为采样或异步批写。
 3. **图表接口按需返回**：`/api/stats` 支持更细 section（已具备），前端已按工作区请求；可进一步把
    `profileDaily` 等大数组改成按需拉取。
 4. **上游 HTTP/2 复用验证**：对支持 h2 的上游开启并压测首字节/吞吐。
 5. **前端资源拆包**：把 Chart.js 等大依赖拆成异步 chunk（Vite 已分包，但可继续压缩首屏）。
+
+## 上游请求体压缩（2026-11-30 实测结论）
+
+结论：**不启用**。我们对真实上游做了最小请求探测（DeepSeek Anthropic 端点，1 token 输出）：
+
+| 请求 | 结果 |
+| --- | --- |
+| 明文 JSON | 200 |
+| 同 body gzip + `Content-Encoding: gzip` | **400** `Failed to parse the request body as JSON` |
+
+说明主流兼容 Anthropic 协议的网关并不解压请求体；旧版 Node 的 `requestGzip=auto` 探针若失败会明文重发并粘性禁用，收益不稳定、还会引入双请求与额外延迟。因此新版保持「上游请求明文、客户端响应压缩」的策略：把带宽优化放在真正占大头的下行（SSE/JSON）与静态资源上。
+
+如未来某上游明确支持 gzip 请求体，可在 `gateway` 出站前按 host 白名单开启（16KB 阈值 + 400 回退一次 + 6h 粘性禁用），默认关闭。
+
+## 传输层与部署建议
+
+- 上游连接池已设 `ForceAttemptHTTP2=true`、`MaxIdleConns=200`、`MaxIdleConnsPerHost=50`、`DisableCompression=true`（我们自己协商，避免双重解压）；高并发部署时可把 `MaxIdleConnsPerHost` 调到 100。
+- 网关→客户端：同域部署，静态资源走 7 天 immutable，API 走 ETag/304 + gzip；SSE 按事件 Flush，避免攒批。
+- 反向代理/LB：开 HTTP/2（h2）与 keepalive，关闭对 `text/event-stream` 的缓冲（`proxy_buffering off`），对 JSON API 保留 gzip（但不要重复压缩 SSE）。
