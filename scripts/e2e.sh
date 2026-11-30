@@ -702,13 +702,17 @@ test_postgres() {
       return
     fi
     PG_CONTAINER="$pg_name"
-    local deadline=$((SECONDS + 60))
-    while [ $SECONDS -lt $deadline ]; do
-      docker exec "$pg_name" pg_isready -U postgres -d cc_team >/dev/null 2>&1 && break
+    local attempt=0 ready=0
+    while [ "$attempt" -lt 120 ]; do
+      attempt=$((attempt + 1))
+      if docker exec "$pg_name" pg_isready -U postgres -d cc_team >/dev/null 2>&1; then
+        ready=1
+        break
+      fi
       sleep 0.5
     done
-    if ! docker exec "$pg_name" pg_isready -U postgres -d cc_team >/dev/null 2>&1; then
-      echo "--- postgres container diagnostics ---" >&2
+    if [ "$ready" != 1 ]; then
+      echo "--- postgres container diagnostics (attempts=$attempt) ---" >&2
       docker ps -a --filter "name=$pg_name" 2>&1 | tail -2 >&2
       docker logs "$pg_name" 2>&1 | tail -10 >&2
       skip "postgres multi-db" "postgres container did not become ready"
