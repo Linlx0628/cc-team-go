@@ -276,12 +276,20 @@ func (s *Service) refresh(ctx context.Context, inst instance, uq config.Upstream
 	}
 	if f := s.flights[inst.id]; f != nil {
 		s.mu.Unlock()
-		<-f.done
-		s.mu.Lock()
-		st := f.st
-		s.mu.Unlock()
-		st.FromCache = true
-		return st
+		select {
+		case <-f.done:
+			s.mu.Lock()
+			st := f.st
+			s.mu.Unlock()
+			st.FromCache = true
+			return st
+		case <-ctx.Done():
+			// 已有巡检在跑：不阻塞调用方，直接给出占位，等下一次快照取结果。
+			st := s.catalogStatus(inst, true)
+			st.Configured = false
+			st.Error = "巡检进行中，请稍后刷新"
+			return st
+		}
 	}
 	f := &flight{done: make(chan struct{})}
 	s.flights[inst.id] = f
@@ -294,7 +302,9 @@ func (s *Service) refresh(ctx context.Context, inst instance, uq config.Upstream
 	}
 
 	s.mu.Lock()
-	if st.OK || hit == nil {
+	if ctx.Err() != nil && !st.OK {
+		// 调用方超时取消导致的中断不落缓存，避免把「等待超时」当成平台故障缓存整个 TTL。
+	} else if st.OK || hit == nil {
 		// 失败结果也进入缓存（同一个 TTL），否则冷启动后每次快照都会重新等一轮超时。
 		s.cache[inst.id] = &cacheEntry{at: st.UpdatedAt, status: st}
 	} else {

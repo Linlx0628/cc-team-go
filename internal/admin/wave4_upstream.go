@@ -13,9 +13,11 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"cc-team-go/internal/config"
 )
@@ -35,7 +37,11 @@ var upstreamAllowedFields = map[string]bool{
 // handleUpstreamQuotaSnapshot serves GET /api/upstream-quota.
 func (s *Server) handleUpstreamQuotaSnapshot(w http.ResponseWriter, r *http.Request) {
 	svc := s.upstreamService()
-	snap, err := svc.Snapshot(r.Context())
+	// 首屏最多等 4 秒：冷启动巡检通常要更久，超时后返回「巡检进行中」占位，
+	// 由前端下一次轮询（60s）或手动刷新取完整结果。
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	snap, err := svc.Snapshot(ctx)
 	if err != nil {
 		s.writeUpstreamError(w, r, err)
 		return
