@@ -45,9 +45,9 @@ func isWebSocketUpgrade(r *http.Request) bool {
 // proxy path. One frame is processed at a time; SSE data lines become one
 // text frame each (the legacy WsResponder behaviour).
 //
-// TODO: Codex remote compact v2 translation (`compaction` / `compaction_summary`
-// input items and synthetic compaction output items) is not implemented yet;
-// such items are forwarded verbatim to the upstream.
+// Remote compact v2 is translated both ways: replayed compaction items are
+// rewritten to messages, and the response gets exactly one synthesized
+// `compaction` output item (see compact.go).
 func (g *Gateway) handleWSCompact(w http.ResponseWriter, r *http.Request, ib inbound) {
 	cfg := g.config()
 	if cfg == nil {
@@ -104,6 +104,12 @@ func (g *Gateway) handleWSCompact(w http.ResponseWriter, r *http.Request, ib inb
 		if !ok {
 			continue
 		}
+		compact := IsCompactionRequest(payload)
+		if compact {
+			if translated, changed := TranslateCompactionInputItems(payload); changed {
+				payload = translated
+			}
+		}
 		reqCtx, cancel := context.WithCancel(r.Context())
 		req := &http.Request{
 			Method:     http.MethodPost,
@@ -116,6 +122,9 @@ func (g *Gateway) handleWSCompact(w http.ResponseWriter, r *http.Request, ib inb
 		}
 		req = req.WithContext(reqCtx)
 		responder := newWSResponder(ws)
+		if compact {
+			responder.compact = &compactState{}
+		}
 		g.handleProxy(responder, req, ib)
 		responder.finish()
 		cancel()
@@ -216,11 +225,12 @@ func wsFrameHeaders(in http.Header, apiKey string) http.Header {
 // frames: SSE data payloads are forwarded one frame at a time; an error body
 // becomes the legacy {type:"error",error:{...}} envelope.
 type wsResponder struct {
-	ws     *wsConn
-	header http.Header
-	status int
-	buf    bytes.Buffer
-	sent   int
+	ws      *wsConn
+	header  http.Header
+	status  int
+	buf     bytes.Buffer
+	sent    int
+	compact *compactState
 }
 
 func newWSResponder(ws *wsConn) *wsResponder {
@@ -291,6 +301,9 @@ func (r *wsResponder) emitSSEBlock(block []byte) {
 		payload := bytes.TrimSpace(line[len("data:"):])
 		if len(payload) == 0 || !json.Valid(payload) || bytes.Equal(payload, []byte(`"[DONE]"`)) {
 			continue
+		}
+		if r.compact != nil {
+			payload = TransformCompactPayload(payload, r.compact)
 		}
 		if err := r.ws.writeText(payload); err != nil {
 			return

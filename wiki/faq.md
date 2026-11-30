@@ -49,7 +49,7 @@
 
 ## Codex 报 `remote compaction v2 expected exactly one compaction output item, got 0 from N output items`？
 
-这是 Codex 客户端在**上下文自动压缩**时对响应的校验：压缩响应必须是**恰好一个** `type:"compaction"` 的输出条目，而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 message。网关已做双向翻译（Go 版实现位于 `internal/gateway/ws.go`，详见[代理机制](mechanism-proxy.md#websocket-通道codex-remote-compact)；Go 版该桥接仍在补齐，若仍报错请升级到最新版本）：识别压缩请求后把响应里的 message 合成成 compaction 条目，回放时再翻译回 message 给上游 —— 正常情况下这个报错不会再出现。
+这是 Codex 客户端在**上下文自动压缩**时对响应的校验：压缩响应必须是**恰好一个** `type:"compaction"` 的输出条目，而第三方 Responses 兼容端点（火山/GLM/DeepSeek）不实现这个 OpenAI 私有类型，只回普通 message。网关已做双向翻译（Go 版实现位于 `internal/gateway/compact.go`，由 WS 通道调用，详见[代理机制](mechanism-proxy.md#websocket-通道codex-remote-compact)）：识别压缩请求后把响应里的 message 合成成 compaction 条目，回放时再翻译回 message 给上游 —— 正常情况下这个报错不会再出现。
 
 若仍复现：① 确认客户端连的是本网关且走 WS 通道（`openai_base_url` 指向网关，见接入指南）；② 到「错误记录」看同时间点是否有该方案的上游 4xx/5xx；③ 有的 Codex 版本对同一连接内的多轮压缩更敏感，重开一个会话通常可绕过。
 
