@@ -4,7 +4,7 @@
 
 > ⚠️ **Go 版差异（先读）**
 > - 平台查询为 Go 原生实现（`internal/upstreamquota/defs.go` 起，共 **21 个内置平台**），快照缓存落共享状态（`kv_meta`/Redis），多实例一致；
-> - **控制台登录桥尚未迁移**：`/api/upstream-quota/console-login/{start,poll,clear}` 返回 **501**，「一键获取令牌」按钮不可用；
+> - **控制台登录桥（浏览器授权）**：`/api/upstream-quota/console-login/{start,poll,clear}` 提供一次性 state 会话与回调；仅回环地址（127.0.0.1/localhost）可直接回调，服务器 IP/域名访问时请用 CLU/粘贴令牌；
 > - **不读取本机 CLI 登录态文件**（旧版的 `~/.bailian/config.json`、`~/.local/share/opencode/auth.json`、`~/.aliyun` 兜底在 Go 版不存在）；
 > - **Bailian AccessKey → 控制台令牌的自动换取尚未实现**：百炼个人版 / Coding Plan 请在本机取令牌后手工粘贴；团队版与云账户余额走官方 OpenAPI（AK/SK）；
 > - 凭据以**明文**存 `config.yaml` 的 `upstreamQuota` 段。
@@ -219,7 +219,7 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 
 **怎么拿控制台令牌**（只需一次，浏览器里点一下）：
 
-1. **面板一键授权（Go 版不可用）**：旧版可在设置页 → 上游额度 → **阿里云百炼 Token Plan** 卡片页脚点「**一键获取令牌**」，在浏览器里完成授权并自动回填。**Go 版该桥接未迁移**（`/api/upstream-quota/console-login/*` 返回 501），请用第 2 条或第 4 条在本机取令牌后手工粘贴。
+1. **面板一键授权**：在设置页 → 上游额度 → **阿里云百炼 Token Plan** 卡片页脚点「**一键获取令牌**」，浏览器会打开控制台授权页，完成后令牌自动回填（一次性 state、10 分钟有效；仅回环地址可回调，服务器 IP/域名访问请用第 2 或第 4 条手工粘贴）。
 
    （旧版原理：面板用一次性 `state` 打开控制台 `/console-login` 授权页并接收回调，令牌写入面板配置；Go 版不再提供该功能，无需关心回环地址与混合内容问题。）
 
@@ -244,7 +244,7 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 6. 想换账号 / 换区域：`BAILIAN_CONFIG_DIR` 可以指定另一个配置目录；设置页的「控制台区域」默认 `cn-beijing`，海外站填 `ap-southeast-1`。
 7. **「令牌回调地址」（仅旧版一键授权用）**：Go 版不提供一键授权，本项可忽略。
 
-**部署在 Linux 服务器上，能用「一键获取令牌」吗？** Go 版**不能**——控制台登录桥未迁移（`/api/upstream-quota/console-login/*` 返回 501），设置页上所有「一键获取令牌」按钮都不可用。请在能上网的电脑上执行 `npx -y bailian-cli auth login --console`（或从控制台登录态里复制 `access_token`），再把令牌粘到「控制台令牌」格。旧版的「令牌回调地址」选项在 Go 版无意义，可忽略。
+**部署在 Linux 服务器上，能用「一键获取令牌」吗？** 直接点不行——控制台回调是硬编码 http，浏览器只对回环地址豁免；请用 `ssh -L 6789:127.0.0.1:6789` 隧道从本机访问面板再点，或在能上网的电脑执行 `npx -y bailian-cli auth login --console` 后把令牌粘到「控制台令牌」格。可通过 provider 的 `extra.consoleCallback` 覆盖回调地址，但只有回环地址能通过浏览器混合内容限制。
 
 旧版一键授权仅在「浏览器访问回环地址（本机或 SSH 隧道）」时可用；服务器 IP / 域名访问会因混合内容被浏览器拦截——这些限制在 Go 版已不适用，因为该功能本身不可用。
 
@@ -271,13 +271,13 @@ GET/POST 控制台网关  api = zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/s
 
 ### 阿里云百炼 Coding Plan：同一个控制台令牌，读三个窗口
 
-百炼的 **Coding Plan**（`sfm_codingplan_public_cn`，控制台「订阅 → Coding Plan」那一页）和 Token Plan 一样是**控制台登录态**才能读的接口，但**用的是同一份「控制台令牌」**——设置页 → 上游额度 → 阿里云百炼 Coding Plan 的「控制台令牌」格直接填 Token Plan 那份令牌即可（Go 版不支持一键获取）。
+百炼的 **Coding Plan**（`sfm_codingplan_public_cn`，控制台「订阅 → Coding Plan」那一页）和 Token Plan 一样是**控制台登录态**才能读的接口，但**用的是同一份「控制台令牌」**——设置页 → 上游额度 → 阿里云百炼 Coding Plan 的「控制台令牌」格直接填 Token Plan 那份令牌即可（两张卡共用；一键获取在任一卡上操作即可）。
 
 **拿令牌的四条路**（与 [Token Plan 那节](#阿里云百炼-token-plan两张脸个人版--席位制团队版)完全一样，因为就是同一份令牌）：
 
 | 路子 | 怎么做 | 适合谁 |
 |---|---|---|
-| 浏览器一键授权（Go 版不可用） | 登录桥未迁移，接口返回 501 | 改用下面两条 |
+| 浏览器一键授权 | 设置页点「一键获取令牌」，控制台授权后自动回填（仅回环地址可回调；服务器访问请用隧道或下面两条） | 本机/隧道访问面板 |
 | 自己机器上取 | 在能上网的电脑上跑 `npx -y bailian-cli auth login --console`，把 `access_token` 粘进「控制台令牌」 | 服务器部署、本机取令牌最稳 |
 | ~~AccessKey 自动换取~~（Go 版未实现） | 旧版填两格 `AccessKey ID`/`Secret` 并给 RAM 用户加 `modelstudio:GenerateCLIAccessToken` 权限后自动换取/续期；**Go 版尚未实现**，请用上一行手工令牌 | — |
 | 手工粘贴 | 从浏览器开发者工具里抄 `access_token` | 临时排障 |

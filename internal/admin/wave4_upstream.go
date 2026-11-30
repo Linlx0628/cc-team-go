@@ -170,21 +170,6 @@ func (s *Server) handleUpstreamQuotaRefresh(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "snapshot": snap})
 }
 
-// Console login relies on an in-process browser-login bridge (state map, local
-// callback socket). The multi-instance Go server has no equivalent yet, so the
-// three endpoints stay explicit 501s instead of disappearing from the API.
-func (s *Server) handleConsoleLoginStart(w http.ResponseWriter, r *http.Request) {
-	s.writeNotImplemented(w, r, "上游控制台登录（console-login/start）依赖进程内浏览器登录桥，尚未迁移")
-}
-
-func (s *Server) handleConsoleLoginPoll(w http.ResponseWriter, r *http.Request) {
-	s.writeNotImplemented(w, r, "上游控制台登录（console-login/poll）依赖进程内浏览器登录桥，尚未迁移")
-}
-
-func (s *Server) handleConsoleLoginClear(w http.ResponseWriter, r *http.Request) {
-	s.writeNotImplemented(w, r, "上游控制台登录（console-login/clear）依赖进程内浏览器登录桥，尚未迁移")
-}
-
 // ---------------------------------------------------------------------------
 // DTO helpers
 // ---------------------------------------------------------------------------

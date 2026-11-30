@@ -126,13 +126,13 @@ func TestWave4UpstreamQuotaConfigAndSave(t *testing.T) {
 	resp, _ = env.postJSON("/api/upstream-quota/save", map[string]any{"unknownField": 1}, csrf)
 	mustStatus(t, resp, http.StatusBadRequest)
 
-	// Snapshot / refresh(unknown id) / console-login(501)。
+	// Snapshot / refresh(unknown id) / console-login(不支持的接入点 400)。
 	resp, _ = env.get("/api/upstream-quota")
 	mustStatus(t, resp, http.StatusOK)
 	resp, _ = env.postJSON("/api/upstream-quota/refresh", map[string]any{"id": "nope"}, csrf)
 	mustStatus(t, resp, http.StatusNotFound)
 	resp, _ = env.postJSON("/api/upstream-quota/console-login/start", map[string]any{"id": "stepfun"}, csrf)
-	mustStatus(t, resp, http.StatusNotImplemented)
+	mustStatus(t, resp, http.StatusBadRequest)
 }
 
 // ---------------------------------------------------------------------------

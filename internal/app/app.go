@@ -234,7 +234,14 @@ func Boot(configPath string, opts Options) (*App, error) {
 func (a *App) Hooks() platform.Hooks {
 	return platform.Hooks{
 		Wrap: func(next http.Handler) http.Handler {
-			return accessLog(next, a.Log, a.Config.Current().Log.RequestSampleRate)
+			logged := accessLog(next, a.Log, a.Config.Current().Log.RequestSampleRate)
+			// 百炼控制台授权回调落在根路径（?state=），必须在路由/静态服务之前认领。
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if a.Admin != nil && a.Admin.TryConsoleLoginCallback(w, r) {
+					return
+				}
+				logged.ServeHTTP(w, r)
+			})
 		},
 		Mount: func(mux *http.ServeMux) {
 			// 数据面同样计数，便于用 /metrics 观察出网字节、错误率与在途请求（Recorder 支持 Flush，SSE 不受影响）。

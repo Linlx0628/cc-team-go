@@ -21,6 +21,8 @@ func (s *Server) registerDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/upstream-quota/config", s.adminRead(s.handleUpstreamQuotaConfig))
 	mux.Handle("POST /api/upstream-quota/save", s.adminWrite(s.handleUpstreamQuotaSave))
 	mux.Handle("POST /api/upstream-quota/refresh", s.adminWrite(s.handleUpstreamQuotaRefresh))
+	// 浏览器授权的回调走根路径（?state=），由 app 的 Wrap 转给 TryConsoleLoginCallback；
+	// 这三个是管理员发起/轮询/清除会话的受保护端点。
 	mux.Handle("POST /api/upstream-quota/console-login/start", s.adminWrite(s.handleConsoleLoginStart))
 	mux.Handle("POST /api/upstream-quota/console-login/poll", s.adminWrite(s.handleConsoleLoginPoll))
 	mux.Handle("POST /api/upstream-quota/console-login/clear", s.adminWrite(s.handleConsoleLoginClear))
