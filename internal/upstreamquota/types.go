@@ -21,12 +21,13 @@ var ErrNotImplemented = errors.New("upstreamquota: 尚未实现")
 // Error 非空表示本次查询失败；若之前成功过，Used/Total/Remaining 等保留上次的值并置
 // Stale=true。MaskedKey 是脱敏后的凭据，任何字段都不会出现完整 Key。
 type Status struct {
-	Key      string `json:"key"`
-	Label    string `json:"label"`
-	Group    string `json:"group"`
-	Bucket   string `json:"bucket"` // plan | balance；面板只按这两桶分段
-	Provider string `json:"provider"`
-	Kind     string `json:"kind"` // provider | site
+	Key        string `json:"key"`
+	Label      string `json:"label"`
+	Group      string `json:"group"`
+	Bucket     string `json:"bucket"` // plan | balance；面板只按这两桶分段
+	Provider   string `json:"provider"`
+	Credential string `json:"credential,omitempty"` // apiKey | accessKey | none
+	Kind       string `json:"kind"`                 // provider | site
 	// SiteKey 是站点型平台（Sub2API / NewAPI）的站点 key；普通平台为空。
 	SiteKey string `json:"siteKey,omitempty"`
 

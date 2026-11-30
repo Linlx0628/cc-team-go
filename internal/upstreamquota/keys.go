@@ -24,6 +24,10 @@ func (s *Service) resolveCredential(d *def, pc *config.UpstreamProvider, env *qu
 	case "accessKey":
 		ak, sk, source := resolveAccessKey(d, env.uq, pc)
 		if ak == "" || sk == "" {
+			if d.AKOptional {
+				// 百炼控制台令牌型：可以只有 extra.consoleToken / 本机 bl 登录态，AK/SK 仅用于自动换取。
+				return &credential{Kind: "accessKey", Source: "控制台令牌", BaseURL: baseURL, Extra: extra}, nil
+			}
 			return nil, fmt.Errorf("未配置 AccessKey ID / Secret")
 		}
 		return &credential{Kind: "accessKey", Key: ak, Secret: sk, Source: source, BaseURL: baseURL, Extra: extra}, nil

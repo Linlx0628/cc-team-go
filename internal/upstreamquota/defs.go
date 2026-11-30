@@ -27,6 +27,7 @@ type def struct {
 	Name             string
 	Group            string
 	Credential       string // apiKey | accessKey | none
+	AKOptional       bool   // accessKey 型平台可以不填 AK/SK（百炼控制台令牌型）
 	DefaultKeySource string
 	MatchHosts       []string
 	DefaultEnabled   bool
@@ -148,10 +149,11 @@ var providerDefs = []*def{
 		// TODO(upstreamquota): 移植 GET https://opencode.ai/zen/go/v1/usage（rolling/weekly/monthly）。
 	},
 	{
-		ID: "aliyun-tokenplan", Name: "阿里云百炼 Token Plan", Group: groupPlan, Credential: "accessKey",
+		ID: "aliyun-tokenplan", Name: "阿里云百炼 Token Plan", Group: groupPlan, Credential: "accessKey", AKOptional: true,
 		DefaultEnabled: true, Experimental: true, Bucket: bucketPlan,
 		ConsoleURL: "https://bailian.console.aliyun.com/",
-		// TODO(upstreamquota): 控制台令牌型适配器（个人版月额度 + 团队版席位 Credits），先复用 AK/SK 校验。
+		Note:       "个人版读控制台月额度；团队版席位 Credits 未迁移。凭据优先用「控制台令牌」，未填时用本机 bl 登录态或 AK/SK 自动换取。",
+		Run:        runAliyunTokenPlan,
 	},
 	{
 		ID: "stepfun-plan", Name: "阶跃星辰 Step Plan", Group: groupPlan, Credential: "none",
@@ -160,10 +162,11 @@ var providerDefs = []*def{
 		// TODO(upstreamquota): 控制台令牌型适配器。
 	},
 	{
-		ID: "aliyun-bailian-plan", Name: "阿里云百炼 Coding Plan", Group: groupPlan, Credential: "accessKey",
+		ID: "aliyun-bailian-plan", Name: "阿里云百炼 Coding Plan", Group: groupPlan, Credential: "accessKey", AKOptional: true,
 		DefaultEnabled: true, Experimental: true, Bucket: bucketPlan,
 		ConsoleURL: "https://bailian.console.aliyun.com/",
-		// TODO(upstreamquota): zeldaEasy 控制台接口（5 小时 / 每周 / 每月窗口），AK/SK 只是可选退路。
+		Note:       "读 5 小时 / 每周 / 计费月三个窗口；5 小时窗口的接口重置时间无参考价值，不显示倒计时。",
+		Run:        runAliyunBailianPlan,
 	},
 	// ── 官方余额（续） ──────────────────────────────────────────────────────
 	{

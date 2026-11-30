@@ -6,7 +6,7 @@
 > - 平台查询为 Go 原生实现（`internal/upstreamquota/defs.go` 起，共 **21 个内置平台**），快照缓存落共享状态（`kv_meta`/Redis），多实例一致；
 > - **控制台登录桥（浏览器授权）**：`/api/upstream-quota/console-login/{start,poll,clear}` 提供一次性 state 会话与回调；仅回环地址（127.0.0.1/localhost）可直接回调，服务器 IP/域名访问时请用 CLU/粘贴令牌；
 > - **不读取本机 CLI 登录态文件**（旧版的 `~/.bailian/config.json`、`~/.local/share/opencode/auth.json`、`~/.aliyun` 兜底在 Go 版不存在）；
-> - **Bailian AccessKey → 控制台令牌的自动换取尚未实现**：百炼个人版 / Coding Plan 请在本机取令牌后手工粘贴；团队版与云账户余额走官方 OpenAPI（AK/SK）；
+> - **Bailian AccessKey → 控制台令牌会自动换取**：填了「一键获取令牌」得到的控制台令牌就直接用；没填时依次尝试本机 `~/.bailian/config.json`（或 `BAILIAN_CONFIG_DIR`）与 AK/SK 自动换取（需 `modelstudio:GenerateCLIAccessToken` 权限）。团队版席位数据暂未迁移；
 > - 凭据以**明文**存 `config.yaml` 的 `upstreamQuota` 段。
 
 ## 在哪里看
@@ -27,7 +27,7 @@
 | Plan | 智谱 GLM / GLM Coding Plan | 5 小时窗口、周窗口、MCP 每月额度、账户余额 | API Key（国内站裸 Key / 国际站 Bearer，可选组织、项目 ID） | 私有（experimental） |
 | Plan | MiniMax | Token Plan 用量 | API Key | 私有（experimental） |
 | Plan | Claude 订阅（Claude Code） | 5 小时 / 7 天窗口用量 | OAuth Token（`sk-ant-oat…`，不是普通 API Key） | 私有（experimental） |
-| Plan | 阿里云百炼 Token Plan | **个人版**：套餐月额度已用 %、重置时间、Harness 权益用量；**席位制团队版**：席位数量、每类席位的 Credits 总量 / 剩余、逐席位（成员）剩余 | 控制台令牌（个人版，**需手工粘贴**）+ AccessKey ID / Secret（团队版席位，可复用「阿里云账户余额」那份） | 个人版走控制台网关；团队版走官方 OpenAPI（Model Studio 2026-02-10，ACS3-HMAC-SHA256） |
+| Plan | 阿里云百炼 Token Plan | **个人版**：套餐月额度已用 %、重置时间；**席位制团队版**：暂未迁移 | 控制台令牌（面板「一键获取令牌」/ 本机 `bl` 登录态 / AccessKey 自动换取） | 个人版走百炼控制台网关；团队版走官方 OpenAPI（Model Studio 2026-02-10，ACS3-HMAC-SHA256） |
 | Plan | 阶跃星辰 Step Plan | **Coding Plan**：5 小时 / 每周窗口；**Token Plan（Credit）**：月度 Credit 剩余 / 总量、加油包、Credits 到期日；套餐名（Plus / Mini） | 控制台令牌（Oasis-Token，从浏览器 Cookie 复制一次） | 私有（控制台内部接口，experimental，默认关闭） |
 | Plan | OpenCode Go / Go Plus | 5 小时（rolling）/ 每周 / 每月三个窗口的已用百分比与重置时间 | Go 套餐 API Key（**必填**；Go 版不读本机登录态文件） | 官方 `GET /zen/go/v1/usage`（2026-08-11 起） |
 | 余额 | DeepSeek | 总余额（赠金 + 充值） | API Key | 官方 `GET /user/balance` |
@@ -43,7 +43,7 @@
 | 余额 | 硅基流动 SiliconFlow | **可用余额**（现金 + 代金券合计）+ 每张代金券的剩余 / 面额 / 有效期（CNY） | 控制台会话令牌（`__SF_auth.session-token`）+ 账号 ID（`x-subject-id`） | 控制台 walletd 接口（`/api/v1/subject/profile` + `/api/v1/subject/wallets?stage=3`，私有 experimental）。官方 `GET /v1/user/info` **已于 2026 年初下线**（410 + code 20092），见下节 |
 | 余额 | 小米 MiMo 开放平台 | 账户余额（现金 + 赠送，CNY） | 控制台 Cookie 整段（`userId` + 三段 `api-platform_*`） | 控制台内部接口 `GET /api/v1/balance`（私有 experimental，见[下节](#小米-mimo-开放平台官方没有余额接口直接读控制台的)） |
 | Plan | 腾讯云 TokenHub Coding Plan | 5 小时 / 每周 / 每订阅月用量 | — | 官方只在控制台展示，无 API |
-| Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」**共用同一份**，需先手工粘贴）+ `AccessKey ID` / `Secret`（**可选**：Go 版暂未实现自动换取，建议直接用令牌；可复用「阿里云账户余额」那份） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
+| Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」共用同一份；「一键获取令牌」或 AK/SK 自动换取） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
 | Plan | 腾讯 CodeBuddy | 套餐与用量 | — | 官方只在网页展示 |
 
 - 面板上只有两个分区：**Plan**（订阅套餐 / 套餐窗口 / 只能在控制台看的套餐）与**余额**（充值余额 / 账户余额 / 中转站钱包）。分区归属是一张显式的表（代码里的 `BUCKET_OF`），**每个平台都必须写明**——漏写会默认落到「余额」，所以测试里有一条「每个平台都要显式归属」的断言。
