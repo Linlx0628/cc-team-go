@@ -24,3 +24,22 @@ func (s *Service) CostEstimator(ctx context.Context) (func(model string, input, 
 		return cost, true
 	}, nil
 }
+
+// CostRates snapshots the current model price table (model -> USD/1M tokens).
+func (s *Service) CostRates(ctx context.Context) (map[string]Rate, error) {
+	settings, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Rate, len(settings.CostRates))
+	for k, v := range settings.CostRates {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// LookupRate resolves a model against a rate table (exported for reports that
+// need to reason about input vs cache-read prices).
+func LookupRate(rates map[string]Rate, model string) (Rate, bool) {
+	return lookupRate(rates, model)
+}

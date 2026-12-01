@@ -183,6 +183,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/diagnostics", s.adminRead(s.handleDiagnostics))
 	mux.Handle("GET /api/review/quality", s.adminRead(s.handleReviewQuality))
 	mux.Handle("GET /api/cost-attribution", s.adminRead(s.handleCostAttribution))
+	mux.Handle("GET /api/cache-insights", s.adminRead(s.handleCacheInsights))
 	mux.HandleFunc("GET /api/review/gate", s.handleReviewGate)
 	s.registerBudgetRoutes(mux)
 

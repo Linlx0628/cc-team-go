@@ -531,6 +531,13 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 ⚠️ 诊断包含上游地址与配置结构，**仅限内部流转**，发给同事后建议删除本地文件。
 
 
+## 缓存洞察（P1-3）
+
+- 页面：设置 → 缓存洞察；接口 `GET /api/cache-insights?days=7|30|90`（也接受 from/to）。
+- 只看聚合数据：`usage_daily_model` / `usage_session`，无新写路径。
+- 牌价缺失时 ROI 显示 —，同时页脚列出未定价模型；牌价配置见「产出质量 → 产出设置」。
+- 核对 SQL：`SELECT profile, model, SUM(cache_read), SUM(input_tokens), SUM(cache_creation) FROM usage_daily_model WHERE date >= date('now','-30 day') GROUP BY 1,2;`
+
 ## 成本归因（P0-3）
 
 - 页面：设置 → 成本归因；接口 `GET /api/cost-attribution?dimension=project|repo|member&from&to&format=csv`。
