@@ -1,0 +1,52 @@
+# 使用已有的 PostgreSQL / Redis（不启动本地数据库容器）。
+#
+#   cp .env.external.example .env.external
+#   docker compose --env-file .env.external -f docker-compose.external.yml up -d --build
+#
+# 注意：
+# - 容器里的 127.0.0.1 不是宿主机；同机数据库请用 host.docker.internal，
+#   云端数据库直接填内网/公网地址。
+# - PostgreSQL DSN 中的密码需要 URL 编码；云端强制 SSL 时加 ?sslmode=require。
+# - Redis 有密码用 redis://:password@host:6379/0，TLS 用 rediss://。
+name: cc-team
+
+services:
+  cc-team:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+      args:
+        GOLANG_IMAGE: ${GOLANG_IMAGE:-golang:1.27-alpine}
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+        ALPINE_IMAGE: ${ALPINE_IMAGE:-alpine:3.22}
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
+    image: cc-team:latest
+    restart: unless-stopped
+    # 同机（宿主机）数据库/Redis：DSN 里用 host.docker.internal 即可。
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      CC_LISTEN: ":6789"
+      CC_DB_DRIVER: ${CC_DB_DRIVER:-postgres}
+      CC_DB_DSN: ${CC_DB_DSN:?请设置 CC_DB_DSN，例如 postgres://user:pass@host:5432/db?sslmode=disable}
+      CC_REDIS_URL: ${CC_REDIS_URL:?请设置 CC_REDIS_URL，例如 redis://:pass@host:6379/0}
+      CC_STATE_DRIVER: ${CC_STATE_DRIVER:-redis}
+      CC_ADMIN_USERNAME: ${CC_ADMIN_USERNAME:-admin}
+      CC_ADMIN_PASSWORD: ${CC_ADMIN_PASSWORD:-change-me-now}
+      CC_LOG_LEVEL: ${CC_LOG_LEVEL:-info}
+      CC_LOG_FORMAT: json
+      CC_BLOB_DRIVER: ${CC_BLOB_DRIVER:-fs}
+      CC_BLOB_FS_DIR: /var/lib/cc-team/blobs
+      CC_BLOB_S3_ENDPOINT: ${CC_BLOB_S3_ENDPOINT:-}
+      CC_BLOB_S3_BUCKET: ${CC_BLOB_S3_BUCKET:-}
+      CC_BLOB_S3_ACCESS_KEY: ${CC_BLOB_S3_ACCESS_KEY:-}
+      CC_BLOB_S3_SECRET_KEY: ${CC_BLOB_S3_SECRET_KEY:-}
+    ports:
+      - "${CC_PORT:-6789}:6789"
+    volumes:
+      - appdata:/var/lib/cc-team
+      - ../../web:/usr/share/cc-team/web:ro
+
+volumes:
+  appdata:

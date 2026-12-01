@@ -21,6 +21,28 @@ cd deploy/compose && POSTGRES_PASSWORD=... CC_ADMIN_PASSWORD=... docker compose 
 sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 ```
 
+## 使用已有 PostgreSQL / Redis（不启动本地数据库容器）
+
+如果服务器已有云数据库或自建 PG/Redis，不要用 `docker-compose.yml`（它会额外启动 postgres/redis）。用 external compose：
+
+```bash
+cd deploy/compose
+cp .env.external.example .env.external
+chmod 600 .env.external
+vim .env.external   # 填 CC_DB_DSN / CC_REDIS_URL / 管理员密码
+
+docker compose --env-file .env.external -f docker-compose.external.yml up -d --build
+docker compose --env-file .env.external -f docker-compose.external.yml ps
+```
+
+要点：
+
+- 容器里的 `127.0.0.1` 是容器自身，不是宿主机；同机 PG/Redis 请写 `host.docker.internal`（已自动加 host-gateway）；
+- 云端数据库直接写内网/公网地址，按需加 `?sslmode=require`；
+- Redis 密码写成 `redis://:password@host:6379/0`，TLS 用 `rediss://`；
+- DSN 密码有 `@ : / ?` 等字符必须 URL 编码；
+- 该文件只启动 `cc-team` 一个容器，不会创建 postgres/redis/minio。
+
 ## 国内网络构建（Go module 拉取失败）
 
 如果 `docker compose up -d --build` 报：

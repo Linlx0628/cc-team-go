@@ -31,3 +31,4 @@
 
 # 部署模板（真实 .env 仍忽略）
 !deploy/compose/.env.example
+!deploy/compose/.env.external.example
