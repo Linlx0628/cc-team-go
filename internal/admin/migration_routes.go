@@ -287,6 +287,7 @@ func (s *Server) applyLegacyConfig(ctx context.Context, file io.Reader) (backup 
 		next.State = preserved.State
 		next.Blob = preserved.Blob
 		next.Admin = preserved.Admin
+		next.DashboardPassword = preserved.DashboardPassword
 		next.Log = preserved.Log
 		next.Port = preserved.Port
 		// 迁移之后新增的运维功能也保留当前配置。

@@ -52,6 +52,7 @@ func TestLegacyMigrationAnalyzeAndGuards(t *testing.T) {
 		t.Fatalf("users count not reported first: %+v", out.Tables[:1])
 	}
 	preservedListen := env.srv.cfg.Current().Server.Listen
+	preservedPassword := env.srv.cfg.Current().DashboardPassword
 	if out.Driver != "sqlite" {
 		t.Fatalf("driver=%q", out.Driver)
 	}
@@ -93,6 +94,9 @@ func TestLegacyMigrationAnalyzeAndGuards(t *testing.T) {
 	}
 	if pair := imported.Verify["users"]; len(pair) != 2 || pair[0] != 1 || pair[1] != 1 {
 		t.Fatalf("verify users = %v", pair)
+	}
+	if got := env.srv.cfg.Current().DashboardPassword; got != preservedPassword {
+		t.Fatalf("legacy config overwrote admin password: %q -> %q", preservedPassword, got)
 	}
 	if got := env.srv.cfg.Current().Server.Listen; got != preservedListen {
 		t.Fatalf("legacy config overwrote server.listen: %q -> %q", preservedListen, got)
