@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -330,6 +331,15 @@ func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbou
 			continue
 		}
 		out = append(out, Candidate{Profile: p, Suffix: p.Suffix})
+	}
+	if cfg.SmartRouting.Mode == "active" && len(out) > 1 {
+		// Higher score (lower latency/error cost) first. Unknown profiles keep
+		// their static position because they score 0 and sort is stable.
+		sort.SliceStable(out, func(i, j int) bool {
+			si, _ := g.smart.score(out[i].Suffix)
+			sj, _ := g.smart.score(out[j].Suffix)
+			return si < sj
+		})
 	}
 	return out
 }

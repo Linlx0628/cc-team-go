@@ -215,7 +215,9 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 				break
 			}
 		}
+		attemptStart := time.Now()
 		failure, served := g.executeCandidate(w, r, cfg, rc, cand)
+		g.health.observe(cand.Suffix, failure == nil, time.Since(attemptStart).Microseconds())
 		if served {
 			servedBy = cand.Name()
 			break

@@ -20,6 +20,8 @@ import (
 // Gateway is the data-plane HTTP handler factory. It is safe for concurrent
 // use and holds no request state of its own.
 type Gateway struct {
+	health      *routeHealth
+	smart       *smartRouter
 	cfgProvider func() *config.Config
 	deps        Deps
 	client      *http.Client
@@ -44,6 +46,8 @@ func New(cfgProvider func() *config.Config, deps Deps) (*Gateway, error) {
 		deps:         deps,
 		sticky:       newStickyLRU(),
 		gzipProbeSem: make(chan struct{}, gzipProbeConcurrent),
+		health:       newRouteHealth(),
+		smart:        &smartRouter{},
 	}
 	g.runtime.m = map[string]*atomic.Int64{}
 	if g.deps.Clock == nil {

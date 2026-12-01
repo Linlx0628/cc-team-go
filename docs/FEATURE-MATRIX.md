@@ -92,3 +92,5 @@ SKIP_PG=1 ./scripts/acceptance.sh       # 无 Docker 时
 ```
 
 结果自动写入 `docs/ACCEPTANCE.md`。
+
+| 智能路由 v2（P1-2） | ✅ | 后台 30s 打分（延迟+错误率），only方案组内重排；off/observe/active，网关只读快照 |

@@ -72,6 +72,7 @@ type Config struct {
 	UpstreamQuota UpstreamQuotaConfig `yaml:"upstreamQuota" json:"upstreamQuota"`
 	BudgetAlerts  BudgetAlertConfig   `yaml:"budgetAlerts" json:"budgetAlerts"`
 	Reports       ReportConfig        `yaml:"reports" json:"reports"`
+	SmartRouting  SmartRoutingConfig  `yaml:"smartRouting" json:"smartRouting"`
 
 	PointSettings      PointSettings                 `yaml:"pointSettings" json:"pointSettings"`
 	PointBudgets       map[string]*PointBudget       `yaml:"pointBudgets" json:"pointBudgets"`
@@ -804,6 +805,7 @@ func (c *Config) applyDefaults() {
 		}
 	}
 	c.ReportDefaults()
+	c.SmartRoutingDefaults()
 	if c.BudgetAlerts.CheckIntervalMinutes <= 0 {
 		c.BudgetAlerts.CheckIntervalMinutes = 15
 	}
@@ -1153,4 +1155,30 @@ func (c *Config) ReportDefaults() bool {
 		c.Reports.MonthlyDay = 1
 	}
 	return true
+}
+
+// SmartRoutingConfig controls least-latency routing v2. Scores are computed by
+// the leader worker from in-process health counters; the gateway only reads a
+// snapshot, so the request path stays allocation-free.
+type SmartRoutingConfig struct {
+	Mode          string  `yaml:"mode" json:"mode"` // off|observe|active
+	WindowSeconds int     `yaml:"windowSeconds" json:"windowSeconds"`
+	WeightLatency float64 `yaml:"weightLatency" json:"weightLatency"`
+	WeightErrors  float64 `yaml:"weightErrors" json:"weightErrors"`
+}
+
+// SmartRoutingDefaults normalises smart routing settings.
+func (c *Config) SmartRoutingDefaults() {
+	if c.SmartRouting.Mode == "" {
+		c.SmartRouting.Mode = "observe"
+	}
+	if c.SmartRouting.WindowSeconds < 10 || c.SmartRouting.WindowSeconds > 3600 {
+		c.SmartRouting.WindowSeconds = 30
+	}
+	if c.SmartRouting.WeightLatency <= 0 {
+		c.SmartRouting.WeightLatency = 1
+	}
+	if c.SmartRouting.WeightErrors <= 0 {
+		c.SmartRouting.WeightErrors = 300
+	}
 }

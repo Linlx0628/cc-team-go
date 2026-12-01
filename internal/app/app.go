@@ -213,6 +213,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Diagnostics: func() ([]byte, error) { return json.Marshal(a.Gateway.DiagnosticsSnapshot()) },
 			Budget:      a.Budget,
 			Reports:     a.Reports,
+			Gateway:     a.Gateway,
 		})
 		if err != nil {
 			sqlDB.Close()
@@ -441,6 +442,19 @@ func (a *App) runBackground(ctx context.Context) error {
 						a.Log.Warn("report send failed", "kind", kind, "err", err)
 					}
 				}
+				return nil
+			},
+		},
+		{
+			Name:     "smart-routing",
+			Interval: 30 * time.Second,
+			Timeout:  10 * time.Second,
+			Run: func(jobCtx context.Context) error {
+				cfg := a.Config.Current().SmartRouting
+				if cfg.Mode == "off" || a.Gateway == nil {
+					return nil
+				}
+				a.Gateway.CollectScores(cfg.WeightLatency, cfg.WeightErrors)
 				return nil
 			},
 		},

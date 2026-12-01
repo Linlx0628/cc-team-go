@@ -19,6 +19,7 @@ import (
 	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
+	"cc-team-go/internal/gateway"
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/report"
 	"cc-team-go/internal/review"
@@ -77,6 +78,8 @@ type Options struct {
 	Budget *budget.Manager
 	// Reports sends scheduled weekly/monthly digests.
 	Reports *report.Manager
+	// Gateway exposes live routing health for the smart routing page.
+	Gateway *gateway.Gateway
 }
 
 // RuntimeStatus is the data-plane's live status surface consumed by the admin
@@ -107,6 +110,7 @@ type Server struct {
 	diag     func() ([]byte, error)
 	budget   *budget.Manager
 	reports  *report.Manager
+	gw       *gateway.Gateway
 }
 
 // New validates the options and builds the control-plane server.
@@ -136,6 +140,7 @@ func New(opts Options) (*Server, error) {
 		diag:    opts.Diagnostics,
 		budget:  opts.Budget,
 		reports: opts.Reports,
+		gw:      opts.Gateway,
 	}
 	s.store = opts.Store
 	if s.store == nil {
@@ -192,6 +197,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/review/gate", s.handleReviewGate)
 	s.registerBudgetRoutes(mux)
 	s.registerReportRoutes(mux)
+	s.registerSmartRoutes(mux)
 
 	// Writes: authenticated + CSRF.
 	mux.Handle("POST /api/settings", s.adminWrite(s.handleSettingsSave))

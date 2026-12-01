@@ -561,3 +561,12 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 - CI 建议：在合并前调用；失败时把 `blocking` 数组打印到日志，便于开发者定位运行 ID。
 - 轮换 Token：设置 → 评审质量 → CI Token 填写新值保存；旧 Token 立即失效。
 - 排查：门禁 401 检查 Token 是否配置/是否带 `Bearer ` 前缀；`pass` 与页面未解决数不一致时先确认是否选了同一仓库。
+
+## 智能路由 v2（P1-2）
+
+- 页面：设置 → 智能路由；接口 `GET/POST /api/smart-routing`。
+- 评分由 leader worker 每 30 秒从进程内计数器汇总，网关热路径只读内存快照，无网络/锁开销。
+- 模式：`off` 静态；`observe` 只评分；`active` 组内重排。建议先 observe 1–3 天。
+- 回退：把 mode 改回 `off` 立即恢复静态顺序；重启后快照清空，首轮 30 秒内为静态度。
+- 评分公式：`latencyMs × weightLatency + errorRate × 1000 × weightErrors`，低分优先。
+- 注意：只组内重排，不改变额度池/点数/协议/熔断/失败切换语义；样本 <100 时评分抖动大。
