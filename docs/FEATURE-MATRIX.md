@@ -43,6 +43,7 @@
 | 数据管理（导入预览/合并/覆盖、导出、清空、统计清理、删用户/模型） | ✅ | 覆盖前备份、指纹幂等 |
 | 操作日志（audit_log 3000 条） | ✅ | 配置/申请分类 |
 | 预算与异常告警（月度预算/7日P95异常/告警确认） | ✅ | `GET/POST /api/budget-alerts*`；`budget_alerts` 表；leader worker 默认 15 分钟巡检，热路径零开销 |
+| 评审质量与合并门禁（P0-4） | ✅ | `GET /api/review/quality`（趋势/Top 类型/未解决）、`GET /api/review/gate?repo=`（Bearer Token，统计全部未解决积压）；热路径零开销 |
 | 一键诊断包（Diagnostics Bundle） | ✅ | `GET /api/diagnostics` + `cc-team -diagnostics`；配置/Key/Webhook 脱敏，含 DB/共享状态检查、迁移、最近错误/审计、进程/数据面快照 |
 | 通知（飞书/钉钉/企微/ServerChan/Bark/SMTP、站内信） | ✅ | 6 渠道 + incident 去重 |
 | 上游额度（21 平台目录、10 个查询实现 + 2 站点型 Sub2API/NewAPI + 百炼控制台两张卡） | ✅ | 缺 AK/SK 时可控制台令牌；浏览器一键授权（回环） |

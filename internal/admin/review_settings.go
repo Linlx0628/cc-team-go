@@ -72,43 +72,48 @@ func (rr *reviewRoutes) settingsView(cfg *config.Config) map[string]any {
 		standardVersion = std.Version
 	}
 	return map[string]any{
-		"ok":                       true,
-		"enabled":                  cr.Enabled,
-		"ocrPath":                  cr.OCRPath,
-		"ocrConfigMode":            cr.OCRConfigMode,
-		"workspaceDir":             cr.WorkspaceDir,
-		"perRepoDiskLimitMB":       cr.PerRepoDiskLimitMB,
-		"maxParallelJobs":          cr.MaxParallelJobs,
-		"defaultTimeoutMinutes":    cr.DefaultTimeoutMinutes,
-		"defaultConcurrency":       cr.DefaultConcurrency,
-		"defaultEffort":            cr.DefaultEffort,
-		"defaultMaxTokensBudget":   cr.DefaultMaxTokensBudget,
-		"autoResumeRounds":         cr.AutoResumeRounds,
-		"llmRequestTimeoutSeconds": cr.LLMRequestTimeoutSeconds,
-		"coldStartCommits":         cr.ColdStartCommits,
-		"dailyTokenBudget":         cr.DailyTokenBudget,
-		"runRetentionDays":         cr.RunRetentionDays,
-		"keepRunsPerRepo":          cr.KeepRunsPerRepo,
-		"storeComments":            cr.StoreComments,
-		"notifyOn":                 cr.NotifyOn,
-		"notifyCommitAuthor":       cr.NotifyCommitAuthor,
-		"notifyMembers":            cr.NotifyMembers,
-		"webhookDebounceSeconds":   cr.WebhookDebounceSeconds,
-		"providerProfile":          cr.ProviderProfile,
-		"providerName":             cr.ProviderName,
-		"providerUrl":              cr.ProviderURL,
-		"providerProtocol":         cr.ProviderProtocol,
-		"providerModel":            cr.ProviderModel,
-		"providerKey":              maskSecret(cr.ProviderKey),
-		"hasProviderKey":           hasProviderKey,
-		"webhookSecret":            maskSecret(cr.WebhookSecret),
-		"hasWebhookSecret":         hasWebhookSecret,
-		"background":               cr.Background,
-		"language":                 cr.Language,
-		"exclude":                  append([]string(nil), cr.Exclude...),
-		"repos":                    repos,
-		"reposCount":               len(repos),
-		"standardVersion":          standardVersion,
+		"ok":                        true,
+		"enabled":                   cr.Enabled,
+		"ocrPath":                   cr.OCRPath,
+		"ocrConfigMode":             cr.OCRConfigMode,
+		"workspaceDir":              cr.WorkspaceDir,
+		"perRepoDiskLimitMB":        cr.PerRepoDiskLimitMB,
+		"maxParallelJobs":           cr.MaxParallelJobs,
+		"defaultTimeoutMinutes":     cr.DefaultTimeoutMinutes,
+		"defaultConcurrency":        cr.DefaultConcurrency,
+		"defaultEffort":             cr.DefaultEffort,
+		"defaultMaxTokensBudget":    cr.DefaultMaxTokensBudget,
+		"autoResumeRounds":          cr.AutoResumeRounds,
+		"llmRequestTimeoutSeconds":  cr.LLMRequestTimeoutSeconds,
+		"coldStartCommits":          cr.ColdStartCommits,
+		"dailyTokenBudget":          cr.DailyTokenBudget,
+		"runRetentionDays":          cr.RunRetentionDays,
+		"keepRunsPerRepo":           cr.KeepRunsPerRepo,
+		"storeComments":             cr.StoreComments,
+		"notifyOn":                  cr.NotifyOn,
+		"notifyCommitAuthor":        cr.NotifyCommitAuthor,
+		"notifyMembers":             cr.NotifyMembers,
+		"webhookDebounceSeconds":    cr.WebhookDebounceSeconds,
+		"providerProfile":           cr.ProviderProfile,
+		"providerName":              cr.ProviderName,
+		"providerUrl":               cr.ProviderURL,
+		"providerProtocol":          cr.ProviderProtocol,
+		"providerModel":             cr.ProviderModel,
+		"providerKey":               maskSecret(cr.ProviderKey),
+		"hasProviderKey":            hasProviderKey,
+		"webhookSecret":             maskSecret(cr.WebhookSecret),
+		"hasWebhookSecret":          hasWebhookSecret,
+		"background":                cr.Background,
+		"language":                  cr.Language,
+		"exclude":                   append([]string(nil), cr.Exclude...),
+		"repos":                     repos,
+		"reposCount":                len(repos),
+		"gateEnabled":               cr.GateEnabled,
+		"gateMaxUnresolvedRuns":     cr.GateMaxUnresolvedRuns,
+		"gateMaxUnresolvedComments": cr.GateMaxUnresolvedComments,
+		"gateToken":                 maskSecret(cr.GateToken),
+		"hasGateToken":              strings.TrimSpace(cr.GateToken) != "",
+		"standardVersion":           standardVersion,
 	}
 }
 
@@ -129,6 +134,18 @@ func (rr *reviewRoutes) handleSettingsSave(w http.ResponseWriter, r *http.Reques
 		}
 		if v, ok := stringValue(payload["webhookSecret"]); ok && v != "" && !isMasked(v) {
 			next.CodeReview.WebhookSecret = v
+		}
+		if v, ok := boolValue(payload["gateEnabled"]); ok {
+			next.CodeReview.GateEnabled = v
+		}
+		if v, ok := intValue(payload["gateMaxUnresolvedRuns"]); ok {
+			next.CodeReview.GateMaxUnresolvedRuns = clampIntValue(v, 0, 1000000)
+		}
+		if v, ok := intValue(payload["gateMaxUnresolvedComments"]); ok {
+			next.CodeReview.GateMaxUnresolvedComments = clampIntValue(v, 0, 1000000)
+		}
+		if v, ok := stringValue(payload["gateToken"]); ok && !isMasked(v) {
+			next.CodeReview.GateToken = strings.TrimSpace(v)
 		}
 		if err := applyCodeReview(&next.CodeReview, payload); err != nil {
 			return err

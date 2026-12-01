@@ -404,39 +404,43 @@ type ScheduleOverride struct {
 
 // CodeReviewConfig configures the review subsystem.
 type CodeReviewConfig struct {
-	Enabled                  bool          `yaml:"enabled" json:"enabled"`
-	OCRPath                  string        `yaml:"ocrPath" json:"ocrPath"`
-	OCRConfigMode            string        `yaml:"ocrConfigMode" json:"ocrConfigMode"`
-	WorkspaceDir             string        `yaml:"workspaceDir" json:"workspaceDir"`
-	PerRepoDiskLimitMB       int           `yaml:"perRepoDiskLimitMB" json:"perRepoDiskLimitMB"`
-	MaxParallelJobs          int           `yaml:"maxParallelJobs" json:"maxParallelJobs"`
-	DefaultTimeoutMinutes    int           `yaml:"defaultTimeoutMinutes" json:"defaultTimeoutMinutes"`
-	DefaultConcurrency       int           `yaml:"defaultConcurrency" json:"defaultConcurrency"`
-	DefaultEffort            string        `yaml:"defaultEffort" json:"defaultEffort"`
-	DefaultMaxTokensBudget   int64         `yaml:"defaultMaxTokensBudget" json:"defaultMaxTokensBudget"`
-	AutoResumeRounds         int           `yaml:"autoResumeRounds" json:"autoResumeRounds"`
-	LLMRequestTimeoutSeconds int           `yaml:"llmRequestTimeoutSeconds" json:"llmRequestTimeoutSeconds"`
-	ColdStartCommits         int           `yaml:"coldStartCommits" json:"coldStartCommits"`
-	DailyTokenBudget         int64         `yaml:"dailyTokenBudget" json:"dailyTokenBudget"`
-	RunRetentionDays         int           `yaml:"runRetentionDays" json:"runRetentionDays"`
-	KeepRunsPerRepo          int           `yaml:"keepRunsPerRepo" json:"keepRunsPerRepo"`
-	StoreComments            bool          `yaml:"storeComments" json:"storeComments"`
-	NotifyOn                 string        `yaml:"notifyOn" json:"notifyOn"`
-	WebhookSecret            string        `yaml:"webhookSecret" json:"webhookSecret"`
-	WebhookDebounceSeconds   int           `yaml:"webhookDebounceSeconds" json:"webhookDebounceSeconds"`
-	NotifyCommitAuthor       bool          `yaml:"notifyCommitAuthor" json:"notifyCommitAuthor"`
-	NotifyMembers            bool          `yaml:"notifyMembers" json:"notifyMembers"`
-	ProviderKey              string        `yaml:"providerKey" json:"providerKey"`
-	ProviderProfile          string        `yaml:"providerProfile" json:"providerProfile"`
-	ProviderName             string        `yaml:"providerName" json:"providerName"`
-	ProviderURL              string        `yaml:"providerUrl" json:"providerUrl"`
-	ProviderProtocol         string        `yaml:"providerProtocol" json:"providerProtocol"`
-	ProviderModel            string        `yaml:"providerModel" json:"providerModel"`
-	Background               string        `yaml:"background" json:"background"`
-	Language                 string        `yaml:"language" json:"language"`
-	Exclude                  []string      `yaml:"exclude" json:"exclude"`
-	APIKeys                  []string      `yaml:"apiKeys" json:"apiKeys"`
-	Repos                    []*ReviewRepo `yaml:"repos" json:"repos"`
+	Enabled                   bool          `yaml:"enabled" json:"enabled"`
+	OCRPath                   string        `yaml:"ocrPath" json:"ocrPath"`
+	OCRConfigMode             string        `yaml:"ocrConfigMode" json:"ocrConfigMode"`
+	WorkspaceDir              string        `yaml:"workspaceDir" json:"workspaceDir"`
+	PerRepoDiskLimitMB        int           `yaml:"perRepoDiskLimitMB" json:"perRepoDiskLimitMB"`
+	MaxParallelJobs           int           `yaml:"maxParallelJobs" json:"maxParallelJobs"`
+	DefaultTimeoutMinutes     int           `yaml:"defaultTimeoutMinutes" json:"defaultTimeoutMinutes"`
+	DefaultConcurrency        int           `yaml:"defaultConcurrency" json:"defaultConcurrency"`
+	DefaultEffort             string        `yaml:"defaultEffort" json:"defaultEffort"`
+	DefaultMaxTokensBudget    int64         `yaml:"defaultMaxTokensBudget" json:"defaultMaxTokensBudget"`
+	AutoResumeRounds          int           `yaml:"autoResumeRounds" json:"autoResumeRounds"`
+	LLMRequestTimeoutSeconds  int           `yaml:"llmRequestTimeoutSeconds" json:"llmRequestTimeoutSeconds"`
+	ColdStartCommits          int           `yaml:"coldStartCommits" json:"coldStartCommits"`
+	DailyTokenBudget          int64         `yaml:"dailyTokenBudget" json:"dailyTokenBudget"`
+	RunRetentionDays          int           `yaml:"runRetentionDays" json:"runRetentionDays"`
+	KeepRunsPerRepo           int           `yaml:"keepRunsPerRepo" json:"keepRunsPerRepo"`
+	StoreComments             bool          `yaml:"storeComments" json:"storeComments"`
+	NotifyOn                  string        `yaml:"notifyOn" json:"notifyOn"`
+	WebhookSecret             string        `yaml:"webhookSecret" json:"webhookSecret"`
+	WebhookDebounceSeconds    int           `yaml:"webhookDebounceSeconds" json:"webhookDebounceSeconds"`
+	NotifyCommitAuthor        bool          `yaml:"notifyCommitAuthor" json:"notifyCommitAuthor"`
+	NotifyMembers             bool          `yaml:"notifyMembers" json:"notifyMembers"`
+	ProviderKey               string        `yaml:"providerKey" json:"providerKey"`
+	ProviderProfile           string        `yaml:"providerProfile" json:"providerProfile"`
+	ProviderName              string        `yaml:"providerName" json:"providerName"`
+	ProviderURL               string        `yaml:"providerUrl" json:"providerUrl"`
+	ProviderProtocol          string        `yaml:"providerProtocol" json:"providerProtocol"`
+	ProviderModel             string        `yaml:"providerModel" json:"providerModel"`
+	Background                string        `yaml:"background" json:"background"`
+	Language                  string        `yaml:"language" json:"language"`
+	Exclude                   []string      `yaml:"exclude" json:"exclude"`
+	APIKeys                   []string      `yaml:"apiKeys" json:"apiKeys"`
+	GateEnabled               bool          `yaml:"gateEnabled" json:"gateEnabled"`
+	GateMaxUnresolvedRuns     int           `yaml:"gateMaxUnresolvedRuns" json:"gateMaxUnresolvedRuns"`
+	GateMaxUnresolvedComments int           `yaml:"gateMaxUnresolvedComments" json:"gateMaxUnresolvedComments"`
+	GateToken                 string        `yaml:"gateToken" json:"-"`
+	Repos                     []*ReviewRepo `yaml:"repos" json:"repos"`
 }
 
 // ReviewRepo is one monitored git repository.

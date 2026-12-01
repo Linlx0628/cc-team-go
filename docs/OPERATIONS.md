@@ -530,3 +530,12 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 排查顺序：`problems.json` → `checks.json`（DB/状态是否通、迁移是否一致）→ `errors.json` + `metrics.json`（熔断/限流/gzip）→ `config.json`。
 ⚠️ 诊断包含上游地址与配置结构，**仅限内部流转**，发给同事后建议删除本地文件。
 
+
+## 评审质量与合并门禁（P0-4）
+
+- 页面：设置 → 评审质量；数据只读聚合 `code_review_runs` / `code_review_comments`，不经过请求链路。
+- 门禁接口：`GET /api/review/gate?repo=<仓库ID>`，`Authorization: Bearer <codeReview.gateToken>`；`pass=false` 表示未解决运行/意见超过阈值。
+- 门禁统计**全部未解决积压**，不受页面 7/30/90 天窗口影响；关闭「启用质量门禁」时 `pass=true`，只做展示。
+- CI 建议：在合并前调用；失败时把 `blocking` 数组打印到日志，便于开发者定位运行 ID。
+- 轮换 Token：设置 → 评审质量 → CI Token 填写新值保存；旧 Token 立即失效。
+- 排查：门禁 401 检查 Token 是否配置/是否带 `Bearer ` 前缀；`pass` 与页面未解决数不一致时先确认是否选了同一仓库。
