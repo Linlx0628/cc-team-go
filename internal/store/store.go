@@ -272,6 +272,11 @@ func (s *Store) insertSQL(t upsertTable, rows int) string {
 	updates := make([]string, len(t.updates))
 	for i, u := range t.updates {
 		updates[i] = s.expandInsertExpr(u)
+		if s.dialectName() == "mysql" {
+			updates[i] = strings.ReplaceAll(updates[i], "{t}", "")
+		} else {
+			updates[i] = strings.ReplaceAll(updates[i], "{t}", t.name+".")
+		}
 	}
 	if s.dialectName() == "mysql" {
 		b.WriteString(" ON DUPLICATE KEY UPDATE ")

@@ -408,25 +408,25 @@ func (s *Store) writeUsage(ctx context.Context, tx *sql.Tx, events []UsageEvent)
 // --- table descriptors -----------------------------------------------------
 
 func (s *Store) usersTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "users",
 		cols: []string{"profile", "user_key", "name", "total_input", "total_output", "total_requests", "cache_creation", "cache_read", "last_active"},
 		pk:   []string{"profile", "user_key"},
 		updates: []string{
-			"name = CASE WHEN {x}name = '' THEN name ELSE {x}name END",
+			"name = CASE WHEN {x}name = '' THEN {t}name ELSE {x}name END",
 			sums("total_input"),
 			sums("total_output"),
 			sums("total_requests"),
 			sums("cache_creation"),
 			sums("cache_read"),
-			"last_active = " + s.greatest("last_active", "{x}last_active"),
+			"last_active = " + s.greatest("{t}last_active", "{x}last_active"),
 		},
 	}
 }
 
 func (s *Store) usageDailyTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_daily",
 		cols: []string{"profile", "date", "user_key", "input_tokens", "output_tokens", "requests", "cache_creation", "cache_read", "weighted_tokens", "billing_weighted_tokens"},
@@ -434,13 +434,13 @@ func (s *Store) usageDailyTable() upsertTable {
 		updates: []string{
 			sums("input_tokens"), sums("output_tokens"), sums("requests"),
 			sums("cache_creation"), sums("cache_read"), sums("weighted_tokens"),
-			"billing_weighted_tokens = COALESCE(billing_weighted_tokens, weighted_tokens) + {x}billing_weighted_tokens",
+			"billing_weighted_tokens = COALESCE({t}billing_weighted_tokens, {t}weighted_tokens) + {x}billing_weighted_tokens",
 		},
 	}
 }
 
 func (s *Store) usageDailyModelTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_daily_model",
 		cols: []string{"profile", "date", "user_key", "model", "input_tokens", "output_tokens", "requests", "weighted_tokens", "billing_weighted_tokens", "cache_creation", "cache_read"},
@@ -448,7 +448,7 @@ func (s *Store) usageDailyModelTable() upsertTable {
 		updates: []string{
 			sums("input_tokens"), sums("output_tokens"), sums("requests"),
 			sums("weighted_tokens"),
-			"billing_weighted_tokens = COALESCE(billing_weighted_tokens, weighted_tokens) + {x}billing_weighted_tokens",
+			"billing_weighted_tokens = COALESCE({t}billing_weighted_tokens, {t}weighted_tokens) + {x}billing_weighted_tokens",
 			sums("cache_creation"), sums("cache_read"),
 		},
 	}
@@ -460,14 +460,14 @@ func (s *Store) usageModelTable() upsertTable {
 		cols: []string{"profile", "model", "tokens", "requests"},
 		pk:   []string{"profile", "model"},
 		updates: []string{
-			"tokens = tokens + {x}tokens",
-			"requests = requests + {x}requests",
+			"tokens = {t}tokens + {x}tokens",
+			"requests = {t}requests + {x}requests",
 		},
 	}
 }
 
 func (s *Store) usageHourlyTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_hourly",
 		cols: []string{"profile", "date", "hour", "requests", "input_tokens", "output_tokens", "cache_creation", "cache_read"},
@@ -480,7 +480,7 @@ func (s *Store) usageHourlyTable() upsertTable {
 }
 
 func (s *Store) usageDailyHourlyTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_daily_hourly",
 		cols: []string{"profile", "date", "user_key", "hour", "requests", "input_tokens", "output_tokens", "cache_creation", "cache_read", "weighted_tokens"},
@@ -493,7 +493,7 @@ func (s *Store) usageDailyHourlyTable() upsertTable {
 }
 
 func (s *Store) usageHourlyModelTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_hourly_model",
 		cols: []string{"profile", "date", "user_key", "hour", "model", "requests", "input_tokens", "output_tokens", "cache_creation", "cache_read"},
@@ -506,14 +506,14 @@ func (s *Store) usageHourlyModelTable() upsertTable {
 }
 
 func (s *Store) usageSessionTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_session",
 		cols: []string{"profile", "user_key", "session", "date", "first_seen", "last_seen", "input_tokens", "output_tokens", "requests", "cache_creation", "cache_read", "client"},
 		pk:   []string{"profile", "user_key", "session", "date"},
 		updates: []string{
-			"first_seen = " + s.least("first_seen", "{x}first_seen"),
-			"last_seen = " + s.greatest("last_seen", "{x}last_seen"),
+			"first_seen = " + s.least("{t}first_seen", "{x}first_seen"),
+			"last_seen = " + s.greatest("{t}last_seen", "{x}last_seen"),
 			sums("input_tokens"), sums("output_tokens"), sums("requests"),
 			sums("cache_creation"), sums("cache_read"),
 			// client is first-wins: a conflicting row keeps its original value.
@@ -522,7 +522,7 @@ func (s *Store) usageSessionTable() upsertTable {
 }
 
 func (s *Store) usageDailyClientTable() upsertTable {
-	sums := func(col string) string { return col + " = " + col + " + {x}" + col }
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
 	return upsertTable{
 		name: "usage_daily_client",
 		cols: []string{"profile", "date", "user_key", "client", "input_tokens", "output_tokens", "requests", "weighted_tokens"},
@@ -577,7 +577,7 @@ func (s *Store) writeProjectUsage(ctx context.Context, tx *sql.Tx, usage []Usage
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE requests=requests+VALUES(requests), input_tokens=input_tokens+VALUES(input_tokens), output_tokens=output_tokens+VALUES(output_tokens), cache_creation=cache_creation+VALUES(cache_creation), cache_read=cache_read+VALUES(cache_read), weighted_tokens=weighted_tokens+VALUES(weighted_tokens), billing_weighted_tokens=billing_weighted_tokens+VALUES(billing_weighted_tokens)`
 	default:
 		query = `INSERT INTO project_usage_daily(date, project, profile, user_key, model, requests, input_tokens, output_tokens, cache_creation, cache_read, weighted_tokens, billing_weighted_tokens)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(date, project, profile, user_key, model) DO UPDATE SET requests=requests+excluded.requests, input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, cache_creation=cache_creation+excluded.cache_creation, cache_read=cache_read+excluded.cache_read, weighted_tokens=weighted_tokens+excluded.weighted_tokens, billing_weighted_tokens=billing_weighted_tokens+excluded.billing_weighted_tokens`
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(date, project, profile, user_key, model) DO UPDATE SET requests=project_usage_daily.requests+excluded.requests, input_tokens=project_usage_daily.input_tokens+excluded.input_tokens, output_tokens=project_usage_daily.output_tokens+excluded.output_tokens, cache_creation=project_usage_daily.cache_creation+excluded.cache_creation, cache_read=project_usage_daily.cache_read+excluded.cache_read, weighted_tokens=project_usage_daily.weighted_tokens+excluded.weighted_tokens, billing_weighted_tokens=project_usage_daily.billing_weighted_tokens+excluded.billing_weighted_tokens`
 	}
 	query = s.D.Rebind(query)
 	for key, row := range agg {
