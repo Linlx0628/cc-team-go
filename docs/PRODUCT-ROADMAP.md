@@ -37,7 +37,7 @@
 
 ## 2. P0：先补“从看到到做到”的闭环（30 天）
 
-### P0-1 一键诊断包（Diagnostics Bundle）
+### P0-1 一键诊断包（Diagnostics Bundle）✅ 已上线（2026-12-01）
 - **价值**：值班遇到“慢/400/429/SSE 卡”时，不再逐页翻。
 - **内容**：脱敏配置快照、DB/Redis 连通与慢查询、上游探测结果（含 gzip verdict）、限流/熔断/粘性状态、最近 100 条错误、metrics 快照、版本与迁移版本、前端/后端版本一致性。
 - **形态**：设置 → 运维 → 「生成诊断包」→ 下载 zip；CLI `cc-team diagnostics -o bundle.zip` 同源。

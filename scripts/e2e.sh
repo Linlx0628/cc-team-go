@@ -422,6 +422,42 @@ test_admin_reads() {
   check "GET /api/claude-setup (public)" 200 "$STATUS"
 }
 
+test_diagnostics() {
+  section "诊断包"
+  call GET /api/diagnostics
+  check "GET /api/diagnostics" 200 "$STATUS"
+  if grep -qi 'content-type: application/zip' "$HEADERS"; then
+    pass "diagnostics content-type is zip"
+  else
+    fail "diagnostics content-type is zip" "$(grep -i '^content-type:' "$HEADERS" || true)"
+  fi
+  if python3 - "$BODY" <<'PY'
+import json, sys, zipfile
+path = sys.argv[1]
+with zipfile.ZipFile(path) as z:
+    names = set(z.namelist())
+    config = z.read("config.json").decode()
+    meta = json.loads(z.read("meta.json"))
+    checks = json.loads(z.read("checks.json"))
+required = {"meta.json", "config.json", "checks.json", "errors.json", "audit.json", "metrics.json", "problems.json"}
+missing = required - names
+if missing:
+    print("missing files:", sorted(missing)); sys.exit(1)
+for secret in ("jx-e2e", "e2e-pass"):
+    if secret in config:
+        print("config leaks", secret); sys.exit(1)
+if not meta.get("version"):
+    print("meta.version empty"); sys.exit(1)
+if "db" not in checks:
+    print("checks.db missing"); sys.exit(1)
+PY
+  then
+    pass "diagnostics bundle structure/redaction"
+  else
+    fail "diagnostics bundle structure/redaction" "see python output above"
+  fi
+}
+
 test_admin_writes() {
   section "管理端写接口（含 CSRF）"
   SEND_CSRF=0
@@ -804,6 +840,7 @@ main() {
   test_public
   test_admin_auth
   test_admin_reads
+  test_diagnostics
   test_admin_writes
   test_data_plane
   test_member

@@ -9,6 +9,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net"
@@ -203,6 +204,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Runtime:     a.Gateway,
 			Concurrency: a.Concur,
 			State:       st,
+			Diagnostics: func() ([]byte, error) { return json.Marshal(a.Gateway.DiagnosticsSnapshot()) },
 		})
 		if err != nil {
 			sqlDB.Close()

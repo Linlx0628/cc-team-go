@@ -67,6 +67,9 @@ type Options struct {
 	// uses). It backs the operator rate-limit override endpoint; when nil that
 	// endpoint answers 503 and everything else keeps working.
 	State state.Store
+	// Diagnostics returns a JSON snapshot of the data plane for the support
+	// bundle. Nil omits the data-plane section. Called only on demand.
+	Diagnostics func() ([]byte, error)
 }
 
 // RuntimeStatus is the data-plane's live status surface consumed by the admin
@@ -94,6 +97,7 @@ type Server struct {
 	blob     blob.Store
 	runtime  RuntimeStatus
 	st       state.Store
+	diag     func() ([]byte, error)
 }
 
 // New validates the options and builds the control-plane server.
@@ -120,6 +124,7 @@ func New(opts Options) (*Server, error) {
 		auth:   opts.Auth,
 		log:    logger,
 		st:     opts.State,
+		diag:   opts.Diagnostics,
 	}
 	s.store = opts.Store
 	if s.store == nil {
@@ -169,6 +174,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerSetupRoutes(mux)
 	mux.Handle("GET /api/profile/export", s.adminRead(s.handleProfileExport))
 	mux.Handle("GET /api/audit-log", s.adminRead(s.handleAuditLog))
+	mux.Handle("GET /api/diagnostics", s.adminRead(s.handleDiagnostics))
 
 	// Writes: authenticated + CSRF.
 	mux.Handle("POST /api/settings", s.adminWrite(s.handleSettingsSave))

@@ -480,3 +480,30 @@ A：后台保存的配置通过 `config.Manager` 热更新实时生效；只有 
 
 **Q：如何彻底清空业务数据？**
 A：设置 → 数据管理 → 清空数据（需口令，SQLite 自动备份）；PG 场景请先 `pg_dump`，清空后无法在页面撤销。
+
+## 诊断包（排障第一入口）
+
+值班遇到 400/429/SSE 卡住/响应慢时，先导出诊断包，不要逐页翻：
+
+```bash
+# 方式 A：CLI（推荐，不依赖浏览器；在部署目录执行）
+./cc-team -config /etc/cc-team/config.yaml -diagnostics /tmp/cc-team-diag.zip
+
+# 方式 B：后台 → 设置 → 诊断工具 → 生成诊断包
+```
+
+包里 7 个文件：
+
+| 文件 | 内容 | 脱敏 |
+| --- | --- | --- |
+| `meta.json` | 版本、Go 运行时、数据库/状态驱动、生成时间 | — |
+| `config.json` | 运行配置快照 | Key/Token/Webhook/密码全部 `***`；upstream URL 的 userinfo 与 `api_key` 参数掩码；成员 Key 只保留数量 |
+| `checks.json` | DB/共享状态连通与延迟、迁移版本、核心表行数（单表 1.5s 超时） | — |
+| `errors.json` | 最近 100 条错误 | userKey/路径/错误文本中的 `jx-` 令牌掩码 |
+| `audit.json` | 最近 50 条管理员审计 | actor/target/detail 中的令牌掩码 |
+| `metrics.json` | goroutine/内存/GC/DB 连接池 + 数据面快照（inflight/熔断/限额到期/gzip 探测结论/粘性数量） | — |
+| `problems.json` | 生成失败的部件；空数组 = 全部成功 | — |
+
+排查顺序：`problems.json` → `checks.json`（DB/状态是否通、迁移是否一致）→ `errors.json` + `metrics.json`（熔断/限流/gzip）→ `config.json`。
+⚠️ 诊断包含上游地址与配置结构，**仅限内部流转**，发给同事后建议删除本地文件。
+
