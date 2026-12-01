@@ -174,5 +174,6 @@ docker build -t cc-team:latest .
 ```
 
 - Docker/Compose：镜像会 `COPY web/` 到 `/usr/share/cc-team/web`；compose 同时把 `../../web` 只读挂载进去，方便不重建镜像更新前端。
+- **目录结构必须是 `web/index.html` + `web/assets/`，不能是 `web/dist/index.html`**。用 rsync 时注意本地路径结尾加斜杠：`rsync -avz dist/ host:/path/web/`（拷贝内容），不要 `rsync -avz dist host:/path/web/`（会生成 web/dist）。
 - Helm：用带 `web/` 的镜像构建（或把 dist 打进自有基础镜像）；`/usr/share/cc-team/web` 在持久卷之外，不会被 PVC 覆盖。
 - systemd/发行包：`build-release.sh` 会把 `web/` 打进 tar 包，`install.sh` 安装到 `/usr/share/cc-team/web`。
