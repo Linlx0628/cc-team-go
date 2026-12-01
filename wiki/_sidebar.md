@@ -1,6 +1,7 @@
 - [手册首页](/)
 - [快速上手](quick-start.md)
 - [核心概念与术语](concepts.md)
+- [界面配色主题](theme.md)
 
 - **管理员指南**
   - [管理面板：顶栏与图表](dashboard.md)
