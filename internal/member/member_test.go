@@ -36,7 +36,7 @@ func i64(v int64) *int64    { return &v }
 func strp(v string) *string { return &v }
 
 func baseConfig() *config.Config {
-	member := func() *config.ProfileUser { return &config.ProfileUser{} }
+	member := func() *config.ProfileUser { return &config.ProfileUser{Key: "sk-real"} }
 	p1 := &config.Profile{
 		Name: "方案一", Suffix: "p1", Protocol: config.ProtocolAnthropic,
 		Users: map[string]*config.ProfileUser{
@@ -276,13 +276,14 @@ func TestMyUsageRequestsForPointsMember(t *testing.T) {
 	if len(items) != 2 {
 		t.Fatalf("items = %d", len(items))
 	}
-	// Newest first (cursor is id DESC): the second seeded row (1000/100 = 10).
+	// Newest first (cursor is id DESC): 1000 billing tokens = 0.1 point
+	// (1 point = 10000 billing-weighted tokens).
 	first := items[0].(map[string]any)
-	if first["points"] != 10.0 {
+	if first["points"] != 0.1 {
 		t.Fatalf("points = %v", first["points"])
 	}
 	second := items[1].(map[string]any)
-	if second["points"] != 123.45 {
+	if second["points"] != 1.23 {
 		t.Fatalf("second points = %v", second["points"])
 	}
 	if body["total"].(float64) != 2 {

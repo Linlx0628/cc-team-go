@@ -22,7 +22,7 @@ func TestSetupScripts(t *testing.T) {
 			Upstream:      "https://api.example.com/v1",
 			AllowedModels: []string{"gpt-5.1"},
 			ModelAliases:  map[string]string{"gpt-main": "gpt-5.1"},
-			Users:         map[string]*config.ProfileUser{"jx-setup": {Key: "jx-setup"}},
+			Users:         map[string]*config.ProfileUser{"jx-setup": {Key: "sk-setup"}},
 		}
 		return nil
 	}); err != nil {

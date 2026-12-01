@@ -1,6 +1,7 @@
 package member
 
 import (
+	"cc-team-go/internal/points"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -86,7 +87,7 @@ func (s *Server) listPointRequests(ctx context.Context, userKey string, profiles
 			return nil, err
 		}
 		r.At = isoMillis(time.UnixMilli(created))
-		r.Points = round2(float64(r.BillingWeightedTokens) / 100)
+		r.Points = round2(points.FromBilling(r.BillingWeightedTokens))
 		out = append(out, r)
 	}
 	return out, rows.Err()

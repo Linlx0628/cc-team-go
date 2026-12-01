@@ -137,3 +137,35 @@ func TestSaveRoundTrip(t *testing.T) {
 		t.Fatalf("profiles = %+v", loaded.Profiles)
 	}
 }
+
+func TestApplyDefaultsLeavesEmptyRealKeyUnusable(t *testing.T) {
+	cfg := Default()
+	cfg.Profiles = map[string]*Profile{
+		"GLM": {
+			Suffix:   "glm",
+			Protocol: ProtocolAnthropic,
+			Users: map[string]*ProfileUser{
+				"jx-empty": {Key: ""},
+				"jx-self":  {Key: "jx-self"},
+				"jx-real":  {Key: "sk-real"},
+			},
+		},
+	}
+	cfg.applyDefaults()
+	p := cfg.Profiles["GLM"]
+	if p.Users["jx-empty"].Key != "" {
+		t.Fatalf("empty key must stay empty, got %q", p.Users["jx-empty"].Key)
+	}
+	if p.Users["jx-self"].Key != "" {
+		t.Fatalf("virtual key placeholder must be cleared, got %q", p.Users["jx-self"].Key)
+	}
+	if p.Users["jx-real"].Key != "sk-real" {
+		t.Fatalf("real key must be preserved")
+	}
+	if got := cfg.AccessibleProfiles("jx-empty", false, ProtocolAnthropic); len(got) != 0 {
+		t.Fatalf("empty key member must not be allowed, got %d profiles", len(got))
+	}
+	if got := cfg.AccessibleProfiles("jx-real", false, ProtocolAnthropic); len(got) != 1 {
+		t.Fatalf("real key member must keep access, got %d profiles", len(got))
+	}
+}

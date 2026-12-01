@@ -29,7 +29,7 @@ func testServer(t *testing.T, reviewEnabled bool) (*Server, *fakeAPI) {
 			Protocol:  proto,
 			IsDefault: true,
 			Upstream:  "https://example.test/v1",
-			Users:     map[string]*config.ProfileUser{"jx-test": {Key: "jx-test"}},
+			Users:     map[string]*config.ProfileUser{"jx-test": {Key: "sk-real"}},
 		}
 	}
 	if reviewEnabled {

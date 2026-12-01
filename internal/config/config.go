@@ -799,8 +799,13 @@ func (c *Config) applyDefaults() {
 			p.PointsBillingFactor = 1
 		}
 		for k, u := range p.Users {
-			if u != nil && u.Key == "" {
-				u.Key = k
+			if u == nil {
+				continue
+			}
+			// 空白真实 Key 表示该成员不能调用此方案；绝不能用虚拟 Key 冒充
+			// 上游真实 Key（旧版 Node 的明确语义）。
+			if strings.TrimSpace(u.Key) == "" || strings.TrimSpace(u.Key) == k {
+				u.Key = ""
 			}
 		}
 	}
@@ -1095,7 +1100,7 @@ func (c *Config) AccessibleProfiles(key string, super bool, proto Protocol) []*P
 	var out []*Profile
 	for _, p := range c.ProfilesByProtocol(proto) {
 		if p.Users != nil {
-			if u, ok := p.Users[key]; ok && u != nil && !u.Disabled {
+			if u, ok := p.Users[key]; ok && u != nil && !u.Disabled && profileRealKey(key, u.Key) != "" {
 				out = append(out, p)
 				continue
 			}
@@ -1105,6 +1110,16 @@ func (c *Config) AccessibleProfiles(key string, super bool, proto Protocol) []*P
 		}
 	}
 	return out
+}
+
+// profileRealKey returns a usable upstream credential; empty or virtual-KEY
+// placeholders mean the member cannot call the profile.
+func profileRealKey(userKey, key string) string {
+	k := strings.TrimSpace(key)
+	if k == "" || k == strings.TrimSpace(userKey) {
+		return ""
+	}
+	return k
 }
 
 // MemberKeys returns all virtual keys known globally, sorted.

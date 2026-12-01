@@ -216,11 +216,12 @@ func borrowRealKey(p *config.Profile, virtualKey string) (string, bool) {
 	if p == nil {
 		return "", false
 	}
-	for _, pu := range p.Users {
+	for userKey, pu := range p.Users {
 		if pu == nil || pu.Disabled {
 			continue
 		}
-		if k := strings.TrimSpace(pu.Key); k != "" && k != virtualKey {
+		k := strings.TrimSpace(pu.Key)
+		if k != "" && k != userKey && k != virtualKey {
 			return k, true
 		}
 	}
