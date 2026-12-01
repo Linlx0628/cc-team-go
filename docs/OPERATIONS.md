@@ -531,6 +531,14 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 ⚠️ 诊断包含上游地址与配置结构，**仅限内部流转**，发给同事后建议删除本地文件。
 
 
+## 周报/月报（P1-4）
+
+- 页面：设置 → 周报 / 月报；接口 `GET/POST /api/report-settings`、`POST /api/reports/run?kind=weekly|monthly`。
+- 调度：worker `reports` 每分钟检查，命中设定星期/小时或每月日期后发送；leader 实例执行，`state.SetNX("report:sent:<kind>:<date>")` 去重。
+- 发送走现有通知渠道；渠道未启用时报告跳过（页面提示未发送）。
+- 手动发送核验渠道：`curl -X POST -H 'X-CSRF-Token: ...' 'http://<host>/api/reports/run?kind=weekly'`（需管理员会话）。
+- 配置保存在 `reports` 段：`enabled/weeklyDay/weeklyHour/monthlyDay`，保存立即生效。
+
 ## 缓存洞察（P1-3）
 
 - 页面：设置 → 缓存洞察；接口 `GET /api/cache-insights?days=7|30|90`（也接受 from/to）。

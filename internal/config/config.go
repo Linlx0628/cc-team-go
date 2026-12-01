@@ -71,6 +71,7 @@ type Config struct {
 	CodeReview    CodeReviewConfig    `yaml:"codeReview" json:"codeReview"`
 	UpstreamQuota UpstreamQuotaConfig `yaml:"upstreamQuota" json:"upstreamQuota"`
 	BudgetAlerts  BudgetAlertConfig   `yaml:"budgetAlerts" json:"budgetAlerts"`
+	Reports       ReportConfig        `yaml:"reports" json:"reports"`
 
 	PointSettings      PointSettings                 `yaml:"pointSettings" json:"pointSettings"`
 	PointBudgets       map[string]*PointBudget       `yaml:"pointBudgets" json:"pointBudgets"`
@@ -802,6 +803,7 @@ func (c *Config) applyDefaults() {
 			}
 		}
 	}
+	c.ReportDefaults()
 	if c.BudgetAlerts.CheckIntervalMinutes <= 0 {
 		c.BudgetAlerts.CheckIntervalMinutes = 15
 	}
@@ -1121,4 +1123,34 @@ func (c *Config) ProfileNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ReportConfig controls the scheduled weekly/monthly digest. Reports are built
+// offline from pre-aggregated tables and pushed through the notifier.
+type ReportConfig struct {
+	Enabled    bool `yaml:"enabled" json:"enabled"`
+	WeeklyDay  int  `yaml:"weeklyDay" json:"weeklyDay"`   // 1=Monday .. 7=Sunday
+	WeeklyHour int  `yaml:"weeklyHour" json:"weeklyHour"` // Beijing hour 0-23
+	MonthlyDay int  `yaml:"monthlyDay" json:"monthlyDay"`
+}
+
+// ReportDefaults normalises the scheduled report settings.
+func (c *Config) ReportDefaults() bool {
+	// A completely absent reports section gets sensible defaults, but an
+	// operator-saved 00:00 must stay 00:00 (weeklyDay is always set on save).
+	if !c.Reports.Enabled && c.Reports.WeeklyDay == 0 && c.Reports.MonthlyDay == 0 {
+		c.Reports.WeeklyDay = 1
+		c.Reports.WeeklyHour = 9
+		c.Reports.MonthlyDay = 1
+	}
+	if c.Reports.WeeklyDay < 1 || c.Reports.WeeklyDay > 7 {
+		c.Reports.WeeklyDay = 1
+	}
+	if c.Reports.WeeklyHour < 0 || c.Reports.WeeklyHour > 23 {
+		c.Reports.WeeklyHour = 9
+	}
+	if c.Reports.MonthlyDay < 1 || c.Reports.MonthlyDay > 28 {
+		c.Reports.MonthlyDay = 1
+	}
+	return true
 }

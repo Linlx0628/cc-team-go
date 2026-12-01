@@ -20,6 +20,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/notifier"
+	"cc-team-go/internal/report"
 	"cc-team-go/internal/review"
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
@@ -74,6 +75,8 @@ type Options struct {
 	// Budget evaluates monthly budgets/anomalies and persists alert history.
 	// Nil makes the budget endpoints answer 503.
 	Budget *budget.Manager
+	// Reports sends scheduled weekly/monthly digests.
+	Reports *report.Manager
 }
 
 // RuntimeStatus is the data-plane's live status surface consumed by the admin
@@ -103,6 +106,7 @@ type Server struct {
 	st       state.Store
 	diag     func() ([]byte, error)
 	budget   *budget.Manager
+	reports  *report.Manager
 }
 
 // New validates the options and builds the control-plane server.
@@ -122,15 +126,16 @@ func New(opts Options) (*Server, error) {
 		logger = slog.Default()
 	}
 	s := &Server{
-		concur: opts.Concurrency,
-		cfg:    opts.Config,
-		db:     opts.DB,
-		d:      opts.Dialect,
-		auth:   opts.Auth,
-		log:    logger,
-		st:     opts.State,
-		diag:   opts.Diagnostics,
-		budget: opts.Budget,
+		concur:  opts.Concurrency,
+		cfg:     opts.Config,
+		db:      opts.DB,
+		d:       opts.Dialect,
+		auth:    opts.Auth,
+		log:     logger,
+		st:      opts.State,
+		diag:    opts.Diagnostics,
+		budget:  opts.Budget,
+		reports: opts.Reports,
 	}
 	s.store = opts.Store
 	if s.store == nil {
@@ -186,6 +191,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/cache-insights", s.adminRead(s.handleCacheInsights))
 	mux.HandleFunc("GET /api/review/gate", s.handleReviewGate)
 	s.registerBudgetRoutes(mux)
+	s.registerReportRoutes(mux)
 
 	// Writes: authenticated + CSRF.
 	mux.Handle("POST /api/settings", s.adminWrite(s.handleSettingsSave))

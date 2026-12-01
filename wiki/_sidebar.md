@@ -13,6 +13,7 @@
   - [评审质量与合并门禁](review-quality.md)
   - [成本归因](cost-attribution.md)
   - [缓存洞察](cache-insights.md)
+  - [周报 / 月报](report-subscription.md)
   - [代码评审](code-review.md)
 
 - **成员指南**

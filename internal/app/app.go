@@ -36,6 +36,7 @@ import (
 	"cc-team-go/internal/platform"
 	"cc-team-go/internal/policy"
 	"cc-team-go/internal/production"
+	"cc-team-go/internal/report"
 	"cc-team-go/internal/review"
 	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
@@ -74,6 +75,7 @@ type App struct {
 	Produce *production.Service
 	Notify  *notifier.Notifier
 	Budget  *budget.Manager
+	Reports *report.Manager
 	Vision  *visionbridge.Service
 	Wiki    http.Handler
 	Log     *slog.Logger
@@ -133,6 +135,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 
 	a.Notify = notifier.New(func() config.NotifierConfig { return mgr.Current().Notifier }, st, log)
 	a.Budget = &budget.Manager{Store: a.Store, Config: mgr, Notifier: a.Notify, Log: log}
+	a.Reports = &report.Manager{Store: a.Store, Config: mgr, Notifier: a.Notify, State: st, Log: log}
 	if store, err := blob.New(mgr.Current()); err == nil {
 		a.Blob = store
 	} else {
@@ -209,6 +212,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			State:       st,
 			Diagnostics: func() ([]byte, error) { return json.Marshal(a.Gateway.DiagnosticsSnapshot()) },
 			Budget:      a.Budget,
+			Reports:     a.Reports,
 		})
 		if err != nil {
 			sqlDB.Close()
@@ -415,6 +419,27 @@ func (a *App) runBackground(ctx context.Context) error {
 				lastBudgetRun = time.Now()
 				if res.Created > 0 || len(res.Problems) > 0 {
 					a.Log.Info("budget evaluation", "checked", res.Checked, "created", res.Created, "notified", res.Notified, "problems", len(res.Problems))
+				}
+				return nil
+			},
+		},
+		{
+			Name:     "reports",
+			Interval: time.Minute,
+			Timeout:  2 * time.Minute,
+			Run: func(jobCtx context.Context) error {
+				cfg := a.Config.Current().Reports
+				if !cfg.Enabled || a.Reports == nil {
+					return nil
+				}
+				now := time.Now()
+				for _, kind := range []string{"weekly", "monthly"} {
+					if !report.Due(cfg, kind, now) {
+						continue
+					}
+					if _, err := a.Reports.Run(jobCtx, kind, false); err != nil {
+						a.Log.Warn("report send failed", "kind", kind, "err", err)
+					}
 				}
 				return nil
 			},
