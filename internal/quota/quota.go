@@ -7,6 +7,7 @@ package quota
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"cc-team-go/internal/biztime"
@@ -69,10 +70,12 @@ func Rate(p *config.Profile, model string, at time.Time, manual *float64) (rate 
 	}
 	peak = IsPeak(p.PeakHours, at)
 	rate = 1
-	if mr, ok := p.ModelQuotaRates[model]; ok {
-		if peak && mr.Peak > 0 {
+	if mr, ok := lookupModelRate(p.ModelQuotaRates, model); ok {
+		// The old server treated any per-model entry as authoritative, including
+		// an explicit 0 (free). Missing fields normalize to 0 there as well.
+		if peak {
 			rate = mr.Peak
-		} else if !peak && mr.OffPeak > 0 {
+		} else {
 			rate = mr.OffPeak
 		}
 	} else if peak && p.PeakQuotaRate > 0 {
@@ -81,6 +84,24 @@ func Rate(p *config.Profile, model string, at time.Time, manual *float64) (rate 
 		rate = p.OffPeakQuotaRate
 	}
 	return Clamp(rate), peak
+}
+
+// lookupModelRate mirrors the legacy tolerance: exact match first, then a
+// case-insensitive sweep, so "GLM-5.3" still applies to an upstream "glm-5.3".
+func lookupModelRate(rates map[string]config.ModelRate, model string) (config.ModelRate, bool) {
+	if rates == nil || model == "" {
+		return config.ModelRate{}, false
+	}
+	if mr, ok := rates[model]; ok {
+		return mr, true
+	}
+	lower := strings.ToLower(model)
+	for name, mr := range rates {
+		if strings.ToLower(name) == lower {
+			return mr, true
+		}
+	}
+	return config.ModelRate{}, false
 }
 
 // Clamp constrains a multiplier to [0,10] with two decimal places, matching the

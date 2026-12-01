@@ -13,6 +13,7 @@ package points
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"cc-team-go/internal/biztime"
@@ -62,11 +63,13 @@ func Factors(userFactor, profileFactor float64) float64 {
 	}
 	userFactor = clampFactor(userFactor)
 	profileFactor = clampFactor(profileFactor)
+	userFactor = math.Round(userFactor*100) / 100
+	profileFactor = math.Round(profileFactor*100) / 100
 	product := userFactor * profileFactor
 	if product > MaxCombinedFactor {
 		product = MaxCombinedFactor
 	}
-	return product
+	return math.Round(product*10000) / 10000
 }
 
 func clampFactor(f float64) float64 {
@@ -87,7 +90,7 @@ func Rate(p *config.Profile, model string, at time.Time, manual *float64) (rate 
 	}
 	peak = peakAt(p, at)
 	rate = 1
-	if mr, ok := p.PointModelRates[model]; ok {
+	if mr, ok := lookupPointModelRate(p.PointModelRates, model); ok {
 		if peak && mr.Peak > 0 {
 			rate = mr.Peak
 		} else if !peak && mr.OffPeak > 0 {
@@ -99,6 +102,24 @@ func Rate(p *config.Profile, model string, at time.Time, manual *float64) (rate 
 		rate = p.PointOffPeakRate
 	}
 	return clampRate(rate), peak
+}
+
+// lookupPointModelRate mirrors the legacy tolerance: exact match first, then a
+// case-insensitive sweep.
+func lookupPointModelRate(rates map[string]config.ModelRate, model string) (config.ModelRate, bool) {
+	if rates == nil || model == "" {
+		return config.ModelRate{}, false
+	}
+	if mr, ok := rates[model]; ok {
+		return mr, true
+	}
+	lower := strings.ToLower(model)
+	for name, mr := range rates {
+		if strings.ToLower(name) == lower {
+			return mr, true
+		}
+	}
+	return config.ModelRate{}, false
 }
 
 func peakAt(p *config.Profile, at time.Time) bool {

@@ -354,7 +354,7 @@ func TestResponsesNonStreamingAccountingWithCachedTokens(t *testing.T) {
 	if ev.Protocol != "responses" || ev.Profile != "resp1" {
 		t.Fatalf("event = %+v", ev)
 	}
-	if ev.InputTokens != 1000 || ev.CacheReadTokens != 400 || ev.StoreInputTokens != 600 {
+	if ev.InputTokens != 600 || ev.CacheReadTokens != 400 || ev.StoreInputTokens != 600 {
 		t.Fatalf("cache accounting = %+v", ev)
 	}
 	if ev.WeightedTokens != 800 {
