@@ -27,13 +27,19 @@ sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 
 ```bash
 cd deploy/compose
-cp .env.external.example .env.external
-chmod 600 .env.external
-vim .env.external   # 填 CC_DB_DSN / CC_REDIS_URL / 管理员密码
 
-docker compose --env-file .env.external -f docker-compose.external.yml up -d --build
-docker compose --env-file .env.external -f docker-compose.external.yml ps
+# 直接复用现有 .env，在文件末尾追加（不要提交 .env）：
+cat >> .env <<'EOF'
+CC_DB_DSN=postgres://user:pass@host:5432/db?sslmode=disable
+CC_REDIS_URL=redis://:pass@host:6379/0
+EOF
+chmod 600 .env
+
+docker compose -f docker-compose.external.yml up -d --build
+docker compose -f docker-compose.external.yml ps
 ```
+
+`docker compose` 会**自动读取同目录下的 `.env`**，所以不需要再准备第二个 env 文件；`.env.external.example` 只是给“想单独放配置”的人用的可选项。
 
 要点：
 

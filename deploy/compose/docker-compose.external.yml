@@ -1,6 +1,12 @@
 # 使用已有的 PostgreSQL / Redis（不启动本地数据库容器）。
 #
-#   cp .env.external.example .env.external
+# 直接复用当前目录的 .env（和标准 compose 同一个文件），只要在 .env 里补：
+#   CC_DB_DSN=postgres://user:pass@host:5432/db?sslmode=disable
+#   CC_REDIS_URL=redis://:pass@host:6379/0
+# 然后：
+#   docker compose -f docker-compose.external.yml up -d --build
+#
+# 也可以用单独的 env 文件：
 #   docker compose --env-file .env.external -f docker-compose.external.yml up -d --build
 #
 # 注意：
