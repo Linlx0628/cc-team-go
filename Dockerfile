@@ -5,6 +5,7 @@
 # 国内服务器默认走 goproxy.cn；若 Docker Hub 拉不动，可把 GOLANG_IMAGE 换成
 # docker.m.daocloud.io/library/golang:1.27-alpine 等镜像。
 ARG GOLANG_IMAGE=golang:1.27-alpine
+ARG ALPINE_IMAGE=alpine:3.22
 FROM ${GOLANG_IMAGE} AS build
 
 ARG GOPROXY=https://goproxy.cn,direct
@@ -31,7 +32,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       -X 'cc-team-go/internal/version.BuildDate=${BUILD_DATE}'" \
     -o /out/ ./cmd/...
 
-ARG ALPINE_IMAGE=alpine:3.22
 FROM ${ALPINE_IMAGE}
 ARG APK_MIRROR=dl-cdn.alpinelinux.org
 RUN if [ "${APK_MIRROR}" != "dl-cdn.alpinelinux.org" ]; then \
