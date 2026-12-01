@@ -46,6 +46,21 @@ func extractSessionSignal(protocol config.Protocol, r *http.Request, meta bodyIn
 
 // extractClientSignal mirrors the legacy client fingerprint: originator header,
 // then the first product token of User-Agent, then x-app.
+// extractProjectSignal reads the optional X-CC-Project attribution header.
+// Values are free-form labels injected by the setup scripts (max 120 chars).
+func extractProjectSignal(r *http.Request) string {
+	for _, name := range []string{"X-CC-Project", "X-Project", "X-CC-Repo"} {
+		if v := strings.TrimSpace(r.Header.Get(name)); v != "" {
+			v = strings.ReplaceAll(v, "\n", " ")
+			if runes := []rune(v); len(runes) > 120 {
+				v = string(runes[:120])
+			}
+			return v
+		}
+	}
+	return ""
+}
+
 func extractClientSignal(r *http.Request) string {
 	if v := strings.TrimSpace(r.Header.Get("Originator")); v != "" {
 		return truncate(v, 128)

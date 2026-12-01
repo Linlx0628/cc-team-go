@@ -27,6 +27,7 @@ func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) e
 		Hour:                  ev.Hour,
 		Model:                 ev.Model,
 		Client:                ev.Client,
+		Project:               ev.Project,
 		Session:               ev.Session,
 		At:                    ev.CreatedAt,
 		InputTokens:           ev.InputTokens,

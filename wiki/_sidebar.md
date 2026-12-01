@@ -11,6 +11,7 @@
   - [用户与配额管理](users.md)
   - [预算告警](budget-alerts.md)
   - [评审质量与合并门禁](review-quality.md)
+  - [成本归因](cost-attribution.md)
   - [代码评审](code-review.md)
 
 - **成员指南**

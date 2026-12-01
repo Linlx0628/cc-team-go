@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 )
 
@@ -24,6 +25,7 @@ type UsageEvent struct {
 	Hour    string
 	Model   string
 	Client  string
+	Project string
 	Session string
 
 	// At is the request completion time. FirstSeen/LastSeen default to At.
@@ -104,6 +106,10 @@ func (s *Store) writeBatch(ctx context.Context, usage []UsageEvent, points []Poi
 		return err
 	}
 	if err := s.writeUsage(wctx, tx, usage); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := s.writeProjectUsage(wctx, tx, usage); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
@@ -526,4 +532,73 @@ func (s *Store) usageDailyClientTable() upsertTable {
 			sums("weighted_tokens"),
 		},
 	}
+}
+
+// projectUsageKey aggregates one batch by the request's X-CC-Project label.
+type projectUsageKey struct {
+	date, project, profile, userKey, model string
+}
+
+type projectUsageRow struct {
+	requests, input, output, cacheCreation, cacheRead, weighted, billing int64
+}
+
+// writeProjectUsage upserts the per-project aggregation of one usage batch.
+// The table is only touched by this writer (one transaction per batch), so the
+// request path never pays an extra round trip.
+func (s *Store) writeProjectUsage(ctx context.Context, tx *sql.Tx, usage []UsageEvent) error {
+	agg := make(map[projectUsageKey]*projectUsageRow, len(usage))
+	for _, ev := range usage {
+		project := projectLabel(ev.Project)
+		if project == "" {
+			continue
+		}
+		key := projectUsageKey{ev.Date, project, ev.Profile, ev.UserKey, ev.Model}
+		row := agg[key]
+		if row == nil {
+			row = &projectUsageRow{}
+			agg[key] = row
+		}
+		row.requests += ev.Requests
+		row.input += ev.InputTokens
+		row.output += ev.OutputTokens
+		row.cacheCreation += ev.CacheCreation
+		row.cacheRead += ev.CacheRead
+		row.weighted += ev.WeightedTokens
+		row.billing += ev.BillingWeightedTokens
+	}
+	if len(agg) == 0 {
+		return nil
+	}
+	var query string
+	switch s.D.Name() {
+	case "mysql":
+		query = `INSERT INTO project_usage_daily(date, project, profile, user_key, model, requests, input_tokens, output_tokens, cache_creation, cache_read, weighted_tokens, billing_weighted_tokens)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE requests=requests+VALUES(requests), input_tokens=input_tokens+VALUES(input_tokens), output_tokens=output_tokens+VALUES(output_tokens), cache_creation=cache_creation+VALUES(cache_creation), cache_read=cache_read+VALUES(cache_read), weighted_tokens=weighted_tokens+VALUES(weighted_tokens), billing_weighted_tokens=billing_weighted_tokens+VALUES(billing_weighted_tokens)`
+	default:
+		query = `INSERT INTO project_usage_daily(date, project, profile, user_key, model, requests, input_tokens, output_tokens, cache_creation, cache_read, weighted_tokens, billing_weighted_tokens)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(date, project, profile, user_key, model) DO UPDATE SET requests=requests+excluded.requests, input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, cache_creation=cache_creation+excluded.cache_creation, cache_read=cache_read+excluded.cache_read, weighted_tokens=weighted_tokens+excluded.weighted_tokens, billing_weighted_tokens=billing_weighted_tokens+excluded.billing_weighted_tokens`
+	}
+	query = s.D.Rebind(query)
+	for key, row := range agg {
+		if _, err := tx.ExecContext(ctx, query, key.date, key.project, key.profile, key.userKey, key.model,
+			row.requests, row.input, row.output, row.cacheCreation, row.cacheRead, row.weighted, row.billing); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// projectLabel normalises the attribution label; empty headers are skipped so
+// unattributed traffic keeps using the existing daily tables only.
+func projectLabel(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ""
+	}
+	if len([]rune(v)) > 80 {
+		r := []rune(v)
+		v = string(r[:80])
+	}
+	return v
 }

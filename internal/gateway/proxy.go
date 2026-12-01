@@ -123,6 +123,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 	rc.Model = meta.Model
 	rc.IsStream = isStreamRequest(r, meta)
 	rc.Client = extractClientSignal(r)
+	rc.Project = extractProjectSignal(r)
 	rc.Session = extractSessionSignal(rc.Protocol, r, meta, start)
 	rc.TurnKind = classifyRequestTurn(rc.Protocol, meta)
 

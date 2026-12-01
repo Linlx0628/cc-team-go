@@ -176,6 +176,7 @@ func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCoun
 		UserName:            rc.UserName,
 		Model:               model,
 		Client:              rc.Client,
+		Project:             rc.Project,
 		Session:             rc.Session,
 		TurnKind:            rc.TurnKind,
 		Date:                biztime.Date(now),

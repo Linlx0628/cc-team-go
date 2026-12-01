@@ -182,6 +182,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/audit-log", s.adminRead(s.handleAuditLog))
 	mux.Handle("GET /api/diagnostics", s.adminRead(s.handleDiagnostics))
 	mux.Handle("GET /api/review/quality", s.adminRead(s.handleReviewQuality))
+	mux.Handle("GET /api/cost-attribution", s.adminRead(s.handleCostAttribution))
 	mux.HandleFunc("GET /api/review/gate", s.handleReviewGate)
 	s.registerBudgetRoutes(mux)
 

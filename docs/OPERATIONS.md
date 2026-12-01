@@ -531,6 +531,13 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 ⚠️ 诊断包含上游地址与配置结构，**仅限内部流转**，发给同事后建议删除本地文件。
 
 
+## 成本归因（P0-3）
+
+- 页面：设置 → 成本归因；接口 `GET /api/cost-attribution?dimension=project|repo|member&from&to&format=csv`。
+- 项目维度要求客户端注入 `X-CC-Project: <项目名>`（Claude Code：`ANTHROPIC_CUSTOM_HEADERS`）；未注入的流量不进入项目维度。
+- 数据表 `project_usage_daily` 由记账异步批次顺带 upsert，无逐请求写；核对：`SELECT date, project, SUM(weighted_tokens) FROM project_usage_daily GROUP BY 1,2 ORDER BY 1 DESC LIMIT 20;`
+- 等值成本依赖「产出设置 → 成本牌价」；牌价缺失时页面会标注「未定价」，成本为 0 属预期。
+
 ## 评审质量与合并门禁（P0-4）
 
 - 页面：设置 → 评审质量；数据只读聚合 `code_review_runs` / `code_review_comments`，不经过请求链路。

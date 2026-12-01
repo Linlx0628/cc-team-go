@@ -479,3 +479,38 @@ func TestMeta(t *testing.T) {
 		t.Fatalf("DeleteMeta: %v", err)
 	}
 }
+
+func TestProjectUsageAggregation(t *testing.T) {
+	s, db := newTestStore(t)
+	ctx := context.Background()
+	ev := UsageEvent{
+		Profile: "glm", UserKey: "jx-a", Model: "glm-5", Project: "app-one",
+		Date: "2026-12-01", Requests: 1, InputTokens: 100, OutputTokens: 20, WeightedTokens: 130,
+	}
+	if err := s.RecordUsageBatch(ctx, []UsageEvent{ev, ev}); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	// A second batch must accumulate, not replace.
+	ev2 := ev
+	ev2.Project = "app-one"
+	ev2.InputTokens = 50
+	if err := s.RecordUsageBatch(ctx, []UsageEvent{ev2}); err != nil {
+		t.Fatalf("record 2: %v", err)
+	}
+	// Unlabelled traffic must not create a project row.
+	ev3 := ev
+	ev3.Project = ""
+	if err := s.RecordUsageBatch(ctx, []UsageEvent{ev3}); err != nil {
+		t.Fatalf("record 3: %v", err)
+	}
+	var project string
+	var req, in, out, weighted int64
+	err := db.QueryRowContext(ctx, s.D.Rebind(`SELECT project, requests, input_tokens, output_tokens, weighted_tokens FROM project_usage_daily`)).
+		Scan(&project, &req, &in, &out, &weighted)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if project != "app-one" || req != 3 || in != 250 || out != 60 || weighted != 390 {
+		t.Fatalf("unexpected aggregate project=%s req=%d in=%d out=%d weighted=%d", project, req, in, out, weighted)
+	}
+}

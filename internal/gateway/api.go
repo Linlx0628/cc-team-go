@@ -40,6 +40,7 @@ type UsageEvent struct {
 	UserName  string
 	Model     string
 	Client    string
+	Project   string
 	Session   string
 	TurnKind  string
 	Date      string // Beijing business day, 2006-01-02
@@ -94,6 +95,7 @@ type RequestContext struct {
 	IsStream       bool
 	Session        string
 	Client         string
+	Project        string
 	TurnKind       string
 	Group          string
 	GroupSource    string
