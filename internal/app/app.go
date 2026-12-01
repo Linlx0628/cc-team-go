@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -86,6 +87,16 @@ type App struct {
 // Boot loads config, opens the database, runs migrations and builds the
 // requested components. The caller owns Close.
 func Boot(configPath string, opts Options) (*App, error) {
+	// A mounted config path may not exist on a brand-new deployment. Seed a
+	// default file so `-config` is immediately usable; env vars still apply.
+	if configPath != "" {
+		if _, statErr := os.Stat(configPath); errors.Is(statErr, os.ErrNotExist) {
+			if err := config.Save(configPath, config.Default()); err != nil {
+				return nil, errors.New("create config: " + err.Error())
+			}
+			fmt.Fprintf(os.Stderr, "created default config: %s\n", configPath)
+		}
+	}
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return nil, errors.New("load config: " + err.Error())

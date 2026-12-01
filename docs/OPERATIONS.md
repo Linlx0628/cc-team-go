@@ -162,6 +162,28 @@ docker compose logs -f --tail=100 cc-team
 
 ---
 
+### 4.1 一键脚本（deploy/compose）
+
+进入 `deploy/compose` 后可直接使用（脚本自动识别 external/standard compose）：
+
+```bash
+cd deploy/compose
+
+./deploy.sh                 # 首次部署：校验环境/同步前端/构建/启动/等待 readyz
+./deploy.sh --external      # 已有外部 PG/Redis（.env 配 CC_DB_DSN）
+./update.sh                 # 更新：git pull + 前端构建 + 重建 + 健康检查
+./update.sh --backup        # 更新前先备份（推荐生产）
+./status.sh                 # 容器/健康/首页/资源/最近错误
+./logs.sh --errors          # 只看错误日志
+./backup.sh                 # PG dump + config/ + .env，默认保留 14 份
+```
+
+脚本会检查 `web/index.html` 是否存在（不是 `web/dist/index.html`），
+`deploy.sh` 会自动把前端 `dist` 同步到 `web/` 根目录；`update.sh` 在缺少 pnpm
+或前端源码时会沿用现有 `web/`。`COMPOSE_FILE` 或 `--external/--standard` 可强制
+选择 compose 文件；同机 Docker 数据库会按 `.env` 的 `DB_DOCKER_NETWORK` 自动叠加
+`docker-compose.same-host-db.yml`。
+
 ## 5. 方式二：单机 lite（SQLite，最省事）
 
 ```bash

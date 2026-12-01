@@ -1,3 +1,14 @@
+## 一键脚本（compose 目录）
+
+```bash
+cd deploy/compose
+./deploy.sh            # 首次部署（自动识别 external/standard、同步前端、等待 readyz）
+./update.sh            # 一键更新（git pull + 前端 build + 重建）
+./status.sh            # 健康与容器状态
+./logs.sh --errors     # 错误日志
+./backup.sh            # 数据库 + config + .env 备份
+```
+
 # deploy
 
 三种交付形态共用同一二进制、同一配置 schema 与同一迁移集：
@@ -6,6 +17,26 @@
 - `compose/`：标准部署（PostgreSQL 18 + Redis 7，可选 MinIO），支持按角色拆进程做水平扩展。
 - `helm/`：K8s Helm chart（默认 all-in-one Deployment，`replicaCount>1` 水平扩展；标准 HA 需 PG/Redis/S3）。
 - `packaging/`：deb/rpm 风格安装包 + systemd 单元（原生直接启动）。
+
+## 一键脚本（deploy/compose）
+
+服务器上进入 `deploy/compose` 后，常用操作都有脚本，不需要记 compose 参数：
+
+```bash
+cd deploy/compose
+
+./deploy.sh                 # 首次部署：校验 .env、同步前端、构建、启动、等 /readyz
+./deploy.sh --external      # 使用外部 PostgreSQL/Redis（已在 .env 配 CC_DB_DSN）
+./update.sh                 # 一键更新：git pull + 构建前端 + 重建容器 + 健康检查
+./update.sh --backup        # 更新前先备份数据库/配置
+./status.sh                 # 容器、/health、/readyz、首页、资源、最近错误
+./logs.sh                   # 跟踪日志；--errors 只看错误；--no-follow 看最近
+./backup.sh                 # 备份 PG + config/ + .env（默认保留 14 份）
+```
+
+脚本会自动识别使用 `docker-compose.external.yml` 还是标准 `docker-compose.yml`
+（`COMPOSE_FILE` 环境变量或 `--external/--standard` 可强制）。`deploy.sh` 会自动把
+前端 `dist` 同步到 `web/` 根目录，避免出现 `web/dist/index.html` 导致 `spa_unavailable`。
 
 ## 快速开始
 
