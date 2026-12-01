@@ -92,6 +92,9 @@ func Boot(configPath string, opts Options) (*App, error) {
 	}
 	mgr := config.NewManager(configPath, cfg)
 	log := platform.NewLogger(cfg)
+	if configPath == "" {
+		log.Warn("config path is empty: configuration changes are in-memory only and will be lost on restart; start with -config <file>")
+	}
 
 	a := &App{
 		Metrics: &observability.Metrics{}, Config: mgr, Log: log}

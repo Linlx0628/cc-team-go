@@ -247,6 +247,9 @@ func validateSQLiteHeader(path string) error {
 // current config file and atomically swaps it into the live manager. The old
 // JSON format is fully understood by config.Load.
 func (s *Server) applyLegacyConfig(ctx context.Context, file io.Reader) (backup string, applied bool, err error) {
+	if s.cfg.Path() == "" {
+		return "", false, fmt.Errorf("当前进程未指定配置文件（-config），配置只存在内存；请先在 compose 挂载配置文件并加 -config 参数，重启后再导入旧 config.json")
+	}
 	f, err := os.CreateTemp("", "cc-legacy-config-*.json")
 	if err != nil {
 		return "", false, err

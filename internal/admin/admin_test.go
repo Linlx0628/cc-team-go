@@ -86,7 +86,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	cfg.ScheduleOverride = map[string]*config.ScheduleOverride{}
 
-	cfgMgr := config.NewManager("", cfg)
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save test config: %v", err)
+	}
+	cfgMgr := config.NewManager(cfgPath, cfg)
 
 	sqlDB, dialect, err := db.Open(cfg.Database)
 	if err != nil {
