@@ -45,13 +45,17 @@ type Options struct {
 	Config *config.Manager
 	Store  *store.Store
 	Logger *slog.Logger
+	// InvalidatePreferred drops any routing-side cache for the member after the
+	// preferred profile changes. Optional.
+	InvalidatePreferred func(userKey string)
 }
 
 // Server is the member API mux owner.
 type Server struct {
-	cfg *config.Manager
-	st  *store.Store
-	log *slog.Logger
+	cfg            *config.Manager
+	st             *store.Store
+	log            *slog.Logger
+	invalidatePref func(userKey string)
 }
 
 // New builds a member Server. Config and Store are required.
@@ -60,7 +64,7 @@ func New(opts Options) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Server{cfg: opts.Config, st: opts.Store, log: log}
+	return &Server{cfg: opts.Config, st: opts.Store, log: log, invalidatePref: opts.InvalidatePreferred}
 }
 
 // Handler returns the member API handler (its own ServeMux).

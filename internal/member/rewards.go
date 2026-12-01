@@ -508,6 +508,9 @@ func (s *Server) handlePreferredProfilePost(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, "internal", "保存首选方案失败")
 		return
 	}
+	if s.invalidatePref != nil {
+		s.invalidatePref(m.Key)
+	}
 	s.audit(ctx, r, m, "member.preferred_profile", m.Key, body.Protocol+"="+suffix)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,

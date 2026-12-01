@@ -126,8 +126,20 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request, ib inboun
 		target = p
 	} else {
 		pointsMode := g.deps.RateSelector.PointsMode(userKey)
-		hadCandidate := false
+		if pointsMode && cfg.PointSettings.AllowSelfSelect && g.deps.Preferred != nil {
+			if suffix := g.deps.Preferred.PreferredSuffix(r.Context(), userKey, config.ProtocolResponses); suffix != "" {
+				if p := profileBySuffix(cfg, suffix); p != nil && p.Protocol == config.ProtocolResponses && p.PointsEligible {
+					if ok, _ := g.canUseProfile(cfg, p, rc, apiKey); ok {
+						target = p
+					}
+				}
+			}
+		}
+		hadCandidate := target != nil
 		for _, name := range cfg.ResponsesProfileGroup {
+			if target != nil {
+				break
+			}
 			p := cfg.Profiles[name]
 			if p == nil || p.Protocol != config.ProtocolResponses {
 				continue

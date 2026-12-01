@@ -175,6 +175,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 	if dir := resolveWikiDir(); dir != "" {
 		a.Wiki = newWikiHandler(dir)
 	}
+	prefCache := gateway.NewPreferredCache(a.Store, 2*time.Second)
 	gw, err := gateway.New(func() *config.Config { return mgr.Current() }, gateway.Deps{
 		Recorder:      usageRecorder{st: a.Store},
 		ErrorRecorder: errorRecorder{st: a.Store},
@@ -186,6 +187,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Production:    productionObserver{svc: a.Produce},
 		VisionBridge:  a.Vision,
 		OnUpstream:    a.Metrics.IncUpstream,
+		Preferred:     prefCache,
 	})
 	if err != nil {
 		sqlDB.Close()
@@ -235,7 +237,12 @@ func Boot(configPath string, opts Options) (*App, error) {
 			return nil, errors.New("build admin server: " + err.Error())
 		}
 		a.Admin = srv
-		a.Member = member.New(member.Options{Config: mgr, Store: a.Store, Logger: log})
+		a.Member = member.New(member.Options{
+			Config:              mgr,
+			Store:               a.Store,
+			Logger:              log,
+			InvalidatePreferred: prefCache.Invalidate,
+		})
 	}
 	if a.Admin != nil && a.Member != nil {
 		wikiDir := os.Getenv("CC_WIKI_DIR")

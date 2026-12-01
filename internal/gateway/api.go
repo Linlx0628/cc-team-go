@@ -153,6 +153,16 @@ type Deps struct {
 	// OnUpstream, when set, is called once for every upstream dispatch attempt
 	// (including failover retries). Used by /metrics cc_team_upstream_requests_total.
 	OnUpstream func()
+	// Preferred resolves a member's manually selected profile for a protocol
+	// (the "请求方案" picker). It must be cheap; implementations are expected
+	// to cache DB lookups.
+	Preferred PreferredProvider
+}
+
+// PreferredProvider returns the member's preferred profile suffix for a
+// protocol, or "" when the member follows automatic group scheduling.
+type PreferredProvider interface {
+	PreferredSuffix(ctx context.Context, userKey string, protocol config.Protocol) string
 }
 
 // ProductionObserver receives request bodies for production tool-event

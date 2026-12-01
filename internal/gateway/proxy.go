@@ -166,6 +166,26 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 	}
 
 	candidates := g.buildCandidates(cfg, rc, ib, pointsMode)
+	// A member's manually selected profile ("请求方案") is an explicit override
+	// of automatic group scheduling. Only points-mode members with self-select
+	// enabled may pin a profile; an unusable selection must NOT silently fall
+	// back to the group (legacy behaviour: 409 preferred_profile_unavailable).
+	preferredPinned := false
+	if ib.IsDefaultEntry && pointsMode && cfg.PointSettings.AllowSelfSelect && g.deps.Preferred != nil {
+		if suffix := g.deps.Preferred.PreferredSuffix(r.Context(), rc.UserKey, rc.Protocol); suffix != "" {
+			if p := profileBySuffix(cfg, suffix); p != nil && p.Protocol == rc.Protocol && p.PointsEligible {
+				if ok, _ := g.canUseProfile(cfg, p, rc, rc.APIKey); ok {
+					candidates = []Candidate{{Profile: p, Suffix: p.Suffix}}
+					preferredPinned = true
+					rc.GroupSource = "preferred"
+				}
+			}
+			if !preferredPinned {
+				writePreferredUnavailable(w, rc.Protocol, suffix)
+				return
+			}
+		}
+	}
 	if len(candidates) == 0 && profile != nil {
 		// Legacy fallback: a default-entry request with no usable group member
 		// may still use its resolved default profile when the key is allowed.
@@ -188,7 +208,11 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 	}
 	routeHead := ""
 	if ib.IsDefaultEntry {
-		routeHead = g.routeHeadName(cfg, rc.Protocol)
+		if preferredPinned {
+			routeHead = candidates[0].Name()
+		} else {
+			routeHead = g.routeHeadName(cfg, rc.Protocol)
+		}
 	}
 
 	var lastFailure *candidateFailure
@@ -972,6 +996,15 @@ func writeInvalidRequest(w http.ResponseWriter, protocol config.Protocol, messag
 		return
 	}
 	writeAnthropicError(w, http.StatusBadRequest, message)
+}
+
+func writePreferredUnavailable(w http.ResponseWriter, protocol config.Protocol, suffix string) {
+	message := fmt.Sprintf("你手动选择的方案「%s」当前不可用（未分配、已删除或未开放点数计费）。请到「我的用量 → 概览 → 请求方案」改选其他方案，或联系管理员。", suffix)
+	if protocol == config.ProtocolResponses {
+		sendOpenAIError(w, http.StatusConflict, "preferred_profile_unavailable", message, nil)
+		return
+	}
+	writeAnthropicError(w, http.StatusConflict, message)
 }
 
 func writeForbidden(w http.ResponseWriter, protocol config.Protocol, message string) {
