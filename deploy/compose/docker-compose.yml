@@ -60,6 +60,13 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
+      args:
+        # 国内服务器可保留默认 goproxy.cn；如需换镜像源请写到 deploy/compose/.env
+        GOLANG_IMAGE: ${GOLANG_IMAGE:-golang:1.27-alpine}
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+        GOSUMDB: ${GOSUMDB:-sum.golang.org}
+        ALPINE_IMAGE: ${ALPINE_IMAGE:-alpine:3.22}
+        APK_MIRROR: ${APK_MIRROR:-dl-cdn.alpinelinux.org}
     image: cc-team:latest
     restart: unless-stopped
     depends_on:

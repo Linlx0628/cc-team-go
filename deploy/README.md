@@ -21,6 +21,37 @@ cd deploy/compose && POSTGRES_PASSWORD=... CC_ADMIN_PASSWORD=... docker compose 
 sudo ./dist/cc-team-v0.1.0-linux-amd64/install.sh --config /path/to/config.yaml
 ```
 
+## 国内网络构建（Go module 拉取失败）
+
+如果 `docker compose up -d --build` 报：
+
+```
+go: ... Get "https://proxy.golang.org/...": dial tcp ... i/o timeout
+```
+
+说明构建容器访问不了 Go 官方代理。Dockerfile 已支持构建参数，默认走 `goproxy.cn`：
+
+```bash
+cd deploy/compose
+cp .env.example .env && chmod 600 .env
+# 可选：确认 .env 中以下三行存在（默认值即如此）
+# GOPROXY=https://goproxy.cn,direct
+# GOSUMDB=sum.golang.org
+# ALPINE_MIRROR=dl-cdn.alpinelinux.org
+docker compose build --no-cache cc-team
+docker compose up -d
+```
+
+Docker Hub 也拉不动时，在 `.env` 取消注释换镜像代理：
+
+```bash
+GOLANG_IMAGE=docker.m.daocloud.io/library/golang:1.27-alpine
+ALPINE_IMAGE=docker.m.daocloud.io/library/alpine:3.22
+APK_MIRROR=mirrors.aliyun.com
+```
+
+完全离线/极为受限的服务器：不要在这些机器上编译，改在一台能联网的机器上生成 Linux 二进制包（`./deploy/packaging/build-release.sh v0.1.0`）后上传，用 `install.sh` + systemd 部署；或本地 `docker build` 后 `docker save` 到服务器 `docker load`。
+
 ## 角色与进程
 
 | 命令 | 职责 | 水平扩展 |

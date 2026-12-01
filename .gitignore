@@ -28,3 +28,6 @@
 # frontend build output copied by scripts/sync-web.sh (only README is tracked)
 /web/*
 !/web/README.md
+
+# 部署模板（真实 .env 仍忽略）
+!deploy/compose/.env.example
