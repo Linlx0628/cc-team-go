@@ -56,6 +56,9 @@ services:
     volumes:
       - appdata:/var/lib/cc-team
       - ../../web:/usr/share/cc-team/web:ro
+    # 需要持久化配置时挂载并指定 -config（command 只写参数，镜像 ENTRYPOINT 已是二进制）：
+    #   - ./config:/etc/cc-team
+    # command: ["-config", "/etc/cc-team/config.yaml"]
 
 volumes:
   appdata:

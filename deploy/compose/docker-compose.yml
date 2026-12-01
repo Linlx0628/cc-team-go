@@ -98,7 +98,8 @@ services:
       - ../../web:/usr/share/cc-team/web:ro
     # Optional: mount a full YAML config instead of (or on top of) env vars:
     #   - ./config.yaml:/etc/cc-team/config.yaml:ro
-    # command: ["/usr/local/bin/cc-team", "-config", "/etc/cc-team/config.yaml"]
+    # 镜像 ENTRYPOINT 已经是 /usr/local/bin/cc-team，command 只写参数，不要再重复二进制：
+    # command: ["-config", "/etc/cc-team/config.yaml"]
 
 volumes:
   pgdata:

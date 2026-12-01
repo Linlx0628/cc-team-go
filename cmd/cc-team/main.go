@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"cc-team-go/internal/app"
@@ -15,6 +16,7 @@ import (
 )
 
 func main() {
+	os.Args = normalizeArgs(os.Args)
 	configPath := flag.String("config", "", "path to config file (empty = built-in defaults)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	diagPath := flag.String("diagnostics", "", "write a redacted diagnostics bundle to this path and exit")
@@ -65,6 +67,25 @@ func writeDiagnostics(configPath, out string) error {
 	}
 	fmt.Printf("diagnostics written to %s (%d bytes)\n", out, len(bundle))
 	return nil
+}
+
+// normalizeArgs tolerates the common compose mistake of repeating the
+// executable after the image ENTRYPOINT, e.g.
+//
+//	ENTRYPOINT ["/usr/local/bin/cc-team"]
+//	command: ["/usr/local/bin/cc-team", "-config", "/etc/cc-team/config.yaml"]
+//
+// Without this, flag.Parse stops at the first positional argument and silently
+// ignores -config, leaving the process without a persistent config path.
+func normalizeArgs(args []string) []string {
+	if len(args) > 1 && filepath.Base(args[0]) == filepath.Base(args[1]) {
+		out := make([]string, 0, len(args)-1)
+		out = append(out, args[0])
+		out = append(out, args[2:]...)
+		fmt.Fprintf(os.Stderr, "cc-team: ignoring duplicated executable argument %q (image ENTRYPOINT is already set; compose command should only contain flags)\n", args[1])
+		return out
+	}
+	return args
 }
 
 func fatal(err error) {
