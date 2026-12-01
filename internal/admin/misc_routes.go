@@ -1343,14 +1343,26 @@ func (s *Server) handleNotificationCreate(w http.ResponseWriter, r *http.Request
 		publishedAt = now
 	}
 	targetJSON, _ := json.Marshal(in.TargetKeys)
-	res, err := s.db.ExecContext(r.Context(), s.d.Rebind(`INSERT INTO notifications (title, content, notice_type, target_type, target_keys, status, created_at, published_at, created_by)
-		VALUES (?,?,?,?,?,?,?,?,?)`), in.Title, in.Content, in.NoticeType, in.TargetType, string(targetJSON), status, now, publishedAt, s.actor(r))
-	if err != nil {
-		s.log.Error("notification create", "err", err)
-		writeError(w, http.StatusInternalServerError, "notifications_failed", "failed to create notification")
-		return
+	insertSQL := `INSERT INTO notifications (title, content, notice_type, target_type, target_keys, status, created_at, published_at, created_by)
+		VALUES (?,?,?,?,?,?,?,?,?)`
+	args := []any{in.Title, in.Content, in.NoticeType, in.TargetType, string(targetJSON), status, now, publishedAt, s.actor(r)}
+	var id int64
+	if s.d.Name() == "postgres" {
+		// pgx stdlib does not support LastInsertId; use RETURNING.
+		if err := s.db.QueryRowContext(r.Context(), s.d.Rebind(insertSQL)+" RETURNING id", args...).Scan(&id); err != nil {
+			s.log.Error("notification create", "err", err)
+			writeError(w, http.StatusInternalServerError, "notifications_failed", "failed to create notification")
+			return
+		}
+	} else {
+		res, err := s.db.ExecContext(r.Context(), s.d.Rebind(insertSQL), args...)
+		if err != nil {
+			s.log.Error("notification create", "err", err)
+			writeError(w, http.StatusInternalServerError, "notifications_failed", "failed to create notification")
+			return
+		}
+		id, _ = res.LastInsertId()
 	}
-	id, _ := res.LastInsertId()
 	s.auditCategory(r, "admin", "notification.create", fmt.Sprintf("#%d", id), "新建"+miscNoticeLabel(in.NoticeType)+"「"+in.Title+"」")
 	row, err := s.notificationRow(r.Context(), id)
 	if err != nil {
