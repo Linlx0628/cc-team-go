@@ -2,7 +2,9 @@
 #
 # 直接复用当前目录的 .env（和标准 compose 同一个文件），只要在 .env 里补：
 #   CC_DB_DSN=postgres://user:pass@host:5432/db?sslmode=disable
-#   CC_REDIS_URL=redis://:pass@host:6379/0
+#   # 单实例不需要 Redis；要负载均衡/多副本时再启用：
+#   # CC_REDIS_URL=redis://:pass@host:6379/0
+#   # CC_STATE_DRIVER=redis
 # 然后：
 #   docker compose -f docker-compose.external.yml up -d --build
 #
@@ -36,8 +38,9 @@ services:
       CC_LISTEN: ":6789"
       CC_DB_DRIVER: ${CC_DB_DRIVER:-postgres}
       CC_DB_DSN: ${CC_DB_DSN:?请设置 CC_DB_DSN，例如 postgres://user:pass@host:5432/db?sslmode=disable}
-      CC_REDIS_URL: ${CC_REDIS_URL:?请设置 CC_REDIS_URL，例如 redis://:pass@host:6379/0}
-      CC_STATE_DRIVER: ${CC_STATE_DRIVER:-redis}
+      # 单实例默认 memory（少一次网络往返）；多实例/负载均衡时设 redis。
+      CC_REDIS_URL: ${CC_REDIS_URL:-}
+      CC_STATE_DRIVER: ${CC_STATE_DRIVER:-memory}
       CC_ADMIN_USERNAME: ${CC_ADMIN_USERNAME:-admin}
       CC_ADMIN_PASSWORD: ${CC_ADMIN_PASSWORD:-change-me-now}
       CC_LOG_LEVEL: ${CC_LOG_LEVEL:-info}

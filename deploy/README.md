@@ -31,7 +31,10 @@ cd deploy/compose
 # 直接复用现有 .env，在文件末尾追加（不要提交 .env）：
 cat >> .env <<'EOF'
 CC_DB_DSN=postgres://user:pass@host:5432/db?sslmode=disable
-CC_REDIS_URL=redis://:pass@host:6379/0
+# 单实例不需要 Redis；要多副本/负载均衡再加：
+# CC_REDIS_URL=redis://:pass@host:6379/0
+# CC_STATE_DRIVER=redis
+CC_STATE_DRIVER=memory
 EOF
 chmod 600 .env
 
@@ -47,7 +50,8 @@ docker compose -f docker-compose.external.yml ps
 - 云端数据库直接写内网/公网地址，按需加 `?sslmode=require`；
 - Redis 密码写成 `redis://:password@host:6379/0`，TLS 用 `rediss://`；
 - DSN 密码有 `@ : / ?` 等字符必须 URL 编码；
-- 该文件只启动 `cc-team` 一个容器，不会创建 postgres/redis/minio。
+- 该文件只启动 `cc-team` 一个容器，不会创建 postgres/redis/minio；
+- **单实例默认 `CC_STATE_DRIVER=memory`，不需要 Redis**；只有多副本/负载均衡才填 `CC_REDIS_URL` 并设 `CC_STATE_DRIVER=redis`，否则每个实例各算各的限流。
 
 ## 国内网络构建（Go module 拉取失败）
 
