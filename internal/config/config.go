@@ -70,6 +70,7 @@ type Config struct {
 
 	CodeReview    CodeReviewConfig    `yaml:"codeReview" json:"codeReview"`
 	UpstreamQuota UpstreamQuotaConfig `yaml:"upstreamQuota" json:"upstreamQuota"`
+	BudgetAlerts  BudgetAlertConfig   `yaml:"budgetAlerts" json:"budgetAlerts"`
 
 	PointSettings      PointSettings                 `yaml:"pointSettings" json:"pointSettings"`
 	PointBudgets       map[string]*PointBudget       `yaml:"pointBudgets" json:"pointBudgets"`
@@ -320,6 +321,31 @@ type NotifierConfig struct {
 	SMTPFromName       string `yaml:"smtpFromName" json:"smtpFromName"`
 	SMTPTo             string `yaml:"smtpTo" json:"smtpTo"`
 	SMTPInsecure       bool   `yaml:"smtpInsecure" json:"smtpInsecure"`
+}
+
+// BudgetAlertConfig configures offline budget/anomaly evaluation. The
+// evaluator runs in the leader-elected worker; it never touches the request
+// path. Rules are matched against usage_daily aggregates only.
+type BudgetAlertConfig struct {
+	Enabled              bool         `yaml:"enabled" json:"enabled"`
+	CheckIntervalMinutes int          `yaml:"checkIntervalMinutes" json:"checkIntervalMinutes"`
+	Thresholds           []int        `yaml:"thresholds" json:"thresholds"` // percent of monthly limit, e.g. [80,100,120]
+	AnomalyEnabled       bool         `yaml:"anomalyEnabled" json:"anomalyEnabled"`
+	AnomalyMultiplier    float64      `yaml:"anomalyMultiplier" json:"anomalyMultiplier"`
+	AnomalyMinTokens     int64        `yaml:"anomalyMinTokens" json:"anomalyMinTokens"`
+	Rules                []BudgetRule `yaml:"rules" json:"rules"`
+}
+
+// BudgetRule caps one member or profile over a calendar month (Beijing time).
+// Scope is "member" or "profile"; Target is a virtual key / profile suffix and
+// "*" means every member/profile.
+type BudgetRule struct {
+	ID          string `yaml:"id" json:"id"`
+	Scope       string `yaml:"scope" json:"scope"`
+	Target      string `yaml:"target" json:"target"`
+	Label       string `yaml:"label" json:"label"`
+	LimitTokens int64  `yaml:"limitTokens" json:"limitTokens"`
+	Period      string `yaml:"period" json:"period"`
 }
 
 // QuotaPool groups profiles and defines pool-level daily limits.
@@ -772,6 +798,28 @@ func (c *Config) applyDefaults() {
 			}
 		}
 	}
+	if c.BudgetAlerts.CheckIntervalMinutes <= 0 {
+		c.BudgetAlerts.CheckIntervalMinutes = 15
+	}
+	if len(c.BudgetAlerts.Thresholds) == 0 {
+		c.BudgetAlerts.Thresholds = []int{80, 100, 120}
+	}
+	if c.BudgetAlerts.AnomalyMultiplier <= 0 {
+		c.BudgetAlerts.AnomalyMultiplier = 3
+	}
+	if c.BudgetAlerts.AnomalyMinTokens <= 0 {
+		c.BudgetAlerts.AnomalyMinTokens = 500000
+	}
+	for i := range c.BudgetAlerts.Rules {
+		r := &c.BudgetAlerts.Rules[i]
+		if r.Period == "" {
+			r.Period = "month"
+		}
+		if r.Scope == "" {
+			r.Scope = "member"
+		}
+	}
+
 }
 
 func parseListenPort(listen string) (int, error) {

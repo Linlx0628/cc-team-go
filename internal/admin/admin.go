@@ -15,6 +15,7 @@ import (
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/biztime"
 	"cc-team-go/internal/blob"
+	"cc-team-go/internal/budget"
 	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
@@ -70,6 +71,9 @@ type Options struct {
 	// Diagnostics returns a JSON snapshot of the data plane for the support
 	// bundle. Nil omits the data-plane section. Called only on demand.
 	Diagnostics func() ([]byte, error)
+	// Budget evaluates monthly budgets/anomalies and persists alert history.
+	// Nil makes the budget endpoints answer 503.
+	Budget *budget.Manager
 }
 
 // RuntimeStatus is the data-plane's live status surface consumed by the admin
@@ -98,6 +102,7 @@ type Server struct {
 	runtime  RuntimeStatus
 	st       state.Store
 	diag     func() ([]byte, error)
+	budget   *budget.Manager
 }
 
 // New validates the options and builds the control-plane server.
@@ -125,6 +130,7 @@ func New(opts Options) (*Server, error) {
 		log:    logger,
 		st:     opts.State,
 		diag:   opts.Diagnostics,
+		budget: opts.Budget,
 	}
 	s.store = opts.Store
 	if s.store == nil {
@@ -175,6 +181,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/profile/export", s.adminRead(s.handleProfileExport))
 	mux.Handle("GET /api/audit-log", s.adminRead(s.handleAuditLog))
 	mux.Handle("GET /api/diagnostics", s.adminRead(s.handleDiagnostics))
+	s.registerBudgetRoutes(mux)
 
 	// Writes: authenticated + CSRF.
 	mux.Handle("POST /api/settings", s.adminWrite(s.handleSettingsSave))

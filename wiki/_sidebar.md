@@ -9,6 +9,7 @@
   - [设置页：方案与全局配置](settings.md)
   - [方案组调度](schedule.md)
   - [用户与配额管理](users.md)
+  - [预算告警](budget-alerts.md)
   - [代码评审](code-review.md)
 
 - **成员指南**

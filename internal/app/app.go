@@ -22,6 +22,7 @@ import (
 	"cc-team-go/internal/admin"
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/blob"
+	"cc-team-go/internal/budget"
 	"cc-team-go/internal/concurrency"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
@@ -72,6 +73,7 @@ type App struct {
 	Concur  *concurrency.Tracker
 	Produce *production.Service
 	Notify  *notifier.Notifier
+	Budget  *budget.Manager
 	Vision  *visionbridge.Service
 	Wiki    http.Handler
 	Log     *slog.Logger
@@ -130,6 +132,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 	}
 
 	a.Notify = notifier.New(func() config.NotifierConfig { return mgr.Current().Notifier }, st, log)
+	a.Budget = &budget.Manager{Store: a.Store, Config: mgr, Notifier: a.Notify, Log: log}
 	if store, err := blob.New(mgr.Current()); err == nil {
 		a.Blob = store
 	} else {
@@ -205,6 +208,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Concurrency: a.Concur,
 			State:       st,
 			Diagnostics: func() ([]byte, error) { return json.Marshal(a.Gateway.DiagnosticsSnapshot()) },
+			Budget:      a.Budget,
 		})
 		if err != nil {
 			sqlDB.Close()
@@ -361,7 +365,9 @@ func (a *App) runBackground(ctx context.Context) error {
 		return nil
 	}
 
+	var lastBudgetRun time.Time
 	jobs := []worker.Job{
+
 		{
 			Name:     "prune",
 			Interval: time.Hour,
@@ -385,6 +391,30 @@ func (a *App) runBackground(ctx context.Context) error {
 				}
 				if len(alerts) > 0 {
 					a.Log.Info("production alerts", "count", len(alerts))
+				}
+				return nil
+			},
+		},
+		{
+			Name:     "budget-alerts",
+			Interval: time.Minute,
+			Timeout:  2 * time.Minute,
+			Run: func(jobCtx context.Context) error {
+				cfg := a.Config.Current().BudgetAlerts
+				if !cfg.Enabled && !cfg.AnomalyEnabled {
+					return nil
+				}
+				interval := time.Duration(cfg.CheckIntervalMinutes) * time.Minute
+				if interval <= 0 {
+					interval = 15 * time.Minute
+				}
+				if !lastBudgetRun.IsZero() && time.Since(lastBudgetRun) < interval {
+					return nil
+				}
+				res := a.Budget.Evaluate(jobCtx)
+				lastBudgetRun = time.Now()
+				if res.Created > 0 || len(res.Problems) > 0 {
+					a.Log.Info("budget evaluation", "checked", res.Checked, "created", res.Created, "notified", res.Notified, "problems", len(res.Problems))
 				}
 				return nil
 			},

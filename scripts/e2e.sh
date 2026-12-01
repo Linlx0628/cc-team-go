@@ -720,6 +720,30 @@ PY
   return 0
 }
 
+test_budget_alerts() {
+  section "预算与异常告警"
+  as_admin
+  call GET /api/budget-alerts
+  check "GET /api/budget-alerts" 200 "$STATUS"
+  check_json "budget payload has rules" 'd.get("rules") is not None' True
+  call POST /api/budget-alerts/config '{"enabled":true,"checkIntervalMinutes":15,"thresholds":[1],"anomalyEnabled":false,"anomalyMultiplier":3,"anomalyMinTokens":500000,"rules":[{"scope":"member","target":"jx-e2e","label":"e2e","limitTokens":1,"period":"month"}]}'
+  check "POST budget config" 200 "$STATUS"
+  call POST /api/budget-alerts/config '{"enabled":true,"checkIntervalMinutes":15,"thresholds":[80],"anomalyEnabled":false,"anomalyMultiplier":3,"anomalyMinTokens":500000,"rules":[{"scope":"member","target":"jx-missing","label":"bad","limitTokens":100,"period":"month"}]}'
+  check "POST budget config unknown target rejected" 400 "$STATUS"
+  call POST /api/budget-alerts/run
+  check "POST budget run" 200 "$STATUS"
+  local created; created="$(jval "$BODY" 'd.get("created",0)')"
+  check_ge "budget run created alerts" 1 "$created"
+  call GET '/api/budget-alerts?status=open'
+  check "GET budget alerts open" 200 "$STATUS"
+  check_contains "budget alert mentions e2e target" "jx-e2e"
+  local id; id="$(jval "$BODY" 'd["alerts"][0]["id"]')"
+  call POST /api/budget-alerts/ack "{\"id\":$id}"
+  check "POST budget ack" 200 "$STATUS"
+  call GET '/api/budget-alerts?status=open'
+  check_json "budget alert acked" 'len(d["alerts"])' 0
+}
+
 test_postgres() {
   section "PostgreSQL 多库冒烟（可选）"
   if [ -z "$PG_DSN" ] && [ "$PG_DOCKER" = 0 ]; then
@@ -846,6 +870,7 @@ main() {
   test_member
   test_mcp
   test_accounting
+  test_budget_alerts
   if [ -z "$BASE_URL" ] || [ -n "$WORK" ]; then :; fi
   if [ -z "${BASE_URL_EXTERNAL:-}" ]; then test_postgres; fi
   summary

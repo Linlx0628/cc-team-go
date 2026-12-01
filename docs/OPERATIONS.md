@@ -481,6 +481,29 @@ A：后台保存的配置通过 `config.Manager` 热更新实时生效；只有 
 **Q：如何彻底清空业务数据？**
 A：设置 → 数据管理 → 清空数据（需口令，SQLite 自动备份）；PG 场景请先 `pg_dump`，清空后无法在页面撤销。
 
+
+## 预算告警巡检
+
+「设置 → 预算告警」配置的规则由 worker 的 `budget-alerts` 任务执行，**只读聚合数据，不经过请求链路**。默认每 15 分钟跑一次（设置里可改 1–1440 分钟），多副本只有 leader 实例执行。
+
+```sql
+-- 最近的告警
+SELECT id, kind, scope, target, level, threshold, period_key, used, limit_tokens, status, created_at
+FROM budget_alerts ORDER BY id DESC LIMIT 20;
+
+-- 某成员当月计权用量（与告警口径一致）
+SELECT SUM(COALESCE(billing_weighted_tokens, weighted_tokens))
+FROM usage_daily
+WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
+```
+
+排查：
+- 不产生告警：确认「启用预算规则评估」已勾选、规则上限 > 0、目标存在（`jx-…`/后端后缀/`*`），并点「立即评估」看返回的 `checked/created/problems`。
+- 重复轰炸：同一 `(kind,scope,target,period_key,level)` 有唯一索引，正常不会重复；若换月后重新提醒属预期。
+- 不推送只落库：通知渠道未启用或去重命中；看「通知设置」和 `notifier` 日志。
+- 关闭：取消「启用预算规则评估」并保存；历史告警保留，可在页面确认或按运维策略归档。
+- 时区：月度/今日均按北京时间计算；数据库里的 `date` 是北京时间日期字符串。
+
 ## 诊断包（排障第一入口）
 
 值班遇到 400/429/SSE 卡住/响应慢时，先导出诊断包，不要逐页翻：
