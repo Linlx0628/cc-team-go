@@ -2,8 +2,10 @@ package admin
 
 import (
 	"context"
+
 	"database/sql"
 	"fmt"
+	"golang.org/x/sync/errgroup"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -142,38 +144,102 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		data["profileQuota"] = poolLimit(pool)
 	}
 
-	agg, err := s.aggregateStats(r.Context(), suffixFilter, wideFloor)
-	if err != nil {
-		s.log.Error("stats aggregate", "err", err)
+	needs := statsNeedsFor(section)
+	allowQuotas := section == "" || section == "users"
+	wantPDM := section == "" || section == "profile-daily-models"
+
+	ctx := r.Context()
+	var (
+		agg          map[string]any
+		aggErr       error
+		pd           map[string]map[string]statsDaily
+		pdm          map[string]map[string]map[string]statsModelDay
+		pdErr        error
+		hm           map[string]map[string]map[string]statsModelDay
+		hmErr        error
+		matrix       map[string]any
+		userQuotas   map[string]int64
+		userQuotaEff map[string]map[string]any
+		summary      []map[string]any
+		rateBoard    []map[string]any
+	)
+	group, gctx := errgroup.WithContext(ctx)
+	group.SetLimit(4)
+	group.Go(func() error {
+		agg, aggErr = s.aggregateStats(gctx, suffixFilter, wideFloor, needs)
+		return nil
+	})
+	if section == "" || section == "overview" {
+		group.Go(func() error {
+			hm, hmErr = s.hourlyModels(gctx, suffixFilter, hourlyChartFloor(now))
+			return nil
+		})
+	}
+	needPD := section == "" || section == "overview" || section == "users" || section == "profiles" || wantPDM
+	if needPD {
+		group.Go(func() error {
+			pd, pdm, pdErr = s.profileDaily(gctx, suffixFilter, wideFloor, wantPDM)
+			return nil
+		})
+	}
+	if allowQuotas {
+		group.Go(func() error {
+			if profileParam != "all" {
+				profile, _ := statsResolveProfile(cfg, profileParam)
+				userQuotas, userQuotaEff = s.singleProfileQuotas(gctx, cfg, profile)
+			} else {
+				matrix = s.quotaMatrix(gctx, cfg, now)
+			}
+			return nil
+		})
+	}
+	if section == "" || section == "profiles" {
+		group.Go(func() error {
+			summary = s.profileSummaries(gctx, cfg, now)
+			return nil
+		})
+	}
+	if section == "" || section == "rates" {
+		group.Go(func() error {
+			rateBoard = s.modelRateBoard(gctx, cfg, now)
+			return nil
+		})
+	}
+	_ = group.Wait()
+	if aggErr != nil {
+		s.log.Error("stats aggregate", "err", aggErr)
 		writeError(w, http.StatusInternalServerError, "stats_failed", "failed to aggregate usage")
 		return
 	}
 	for k, v := range agg {
 		data[k] = v
 	}
-
-	if profileParam != "all" {
-		profile, _ := statsResolveProfile(cfg, profileParam)
-		data["userQuotas"], data["userQuotaEff"] = s.singleProfileQuotas(r.Context(), cfg, profile)
-	} else {
-		data["userQuotaMatrix"] = s.quotaMatrix(r.Context(), cfg, now)
+	if allowQuotas {
+		if profileParam != "all" {
+			data["userQuotas"], data["userQuotaEff"] = userQuotas, userQuotaEff
+		} else if matrix != nil {
+			data["userQuotaMatrix"] = matrix
+		}
 	}
-
 	data["profiles"] = listProfilesData(cfg)
-	data["profileSummaries"] = s.profileSummaries(r.Context(), cfg, now)
-	data["modelRateBoard"] = s.modelRateBoard(r.Context(), cfg, now)
-	hm, err := s.hourlyModels(r.Context(), suffixFilter, hourlyChartFloor(now))
-	if err != nil {
-		s.log.Warn("stats hourly models", "err", err)
-	} else {
+	if summary != nil {
+		data["profileSummaries"] = summary
+	}
+	if rateBoard != nil {
+		data["modelRateBoard"] = rateBoard
+	}
+	if hmErr != nil {
+		s.log.Warn("stats hourly models", "err", hmErr)
+	} else if hm != nil {
 		data["hourlyModels"] = hm
 	}
-	pd, pdm, err := s.profileDaily(r.Context(), suffixFilter, wideFloor)
-	if err != nil {
-		s.log.Warn("stats profile daily", "err", err)
-	} else {
+	if pdErr != nil {
+		s.log.Warn("stats profile daily", "err", pdErr)
+	} else if pd != nil {
 		data["profileDaily"] = pd
-		data["profileDailyModels"] = pdm
+		if wantPDM && pdm != nil {
+			data["profileDailyModels"] = pdm
+		}
 	}
 
 	if section != "" {
@@ -202,7 +268,46 @@ func hourlyChartFloor(now time.Time) string {
 
 // aggregateStats runs the same GROUP BY queries as the legacy reader. A nil
 // suffixFilter means "all profiles"; an empty non-nil slice matches nothing.
-func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wideFloor string) (map[string]any, error) {
+type statsNeeds struct {
+	users        bool
+	daily        bool
+	models       bool
+	hourly       bool
+	dailyModels  bool
+	clients      bool
+	hourlyByUser bool
+	errors       bool
+}
+
+// statsNeedsFor avoids running every aggregate query when a workspace only
+// needs one slice of the snapshot; the legacy endpoint always computed all of
+// them, which multiplied remote-DB round trips per page.
+func statsNeedsFor(section string) statsNeeds {
+	all := statsNeeds{true, true, true, true, true, true, true, true}
+	switch section {
+	case "":
+		return all
+	case "overview":
+		return statsNeeds{users: true, daily: true, models: true, hourly: true, dailyModels: true, clients: true}
+	case "users":
+		return statsNeeds{users: true, daily: true}
+	case "clients":
+		return statsNeeds{users: true, clients: true}
+	case "detail":
+		return statsNeeds{users: true, daily: true}
+	case "profiles":
+		return statsNeeds{}
+	case "rates":
+		return statsNeeds{}
+	case "errors":
+		return statsNeeds{errors: true}
+	case "profile-daily-models":
+		return statsNeeds{}
+	}
+	return all
+}
+
+func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wideFloor string, needs statsNeeds) (map[string]any, error) {
 	out := map[string]any{
 		"users":        map[string]statsUser{},
 		"daily":        map[string]map[string]statsDaily{},
@@ -241,144 +346,160 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 		return rows
 	}
 
-	if rows := q(`SELECT user_key, MAX(name), SUM(total_input), SUM(total_output), SUM(total_requests), SUM(cache_creation), SUM(cache_read), MAX(last_active) FROM users __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
-		for rows.Next() {
-			var key, name, last string
-			var ti, to, tr, cc, cr int64
-			var lastNull sql.NullString
-			if err := rows.Scan(&key, &name, &ti, &to, &tr, &cc, &cr, &lastNull); err != nil {
-				break
+	if needs.users {
+		if rows := q(`SELECT user_key, MAX(name), SUM(total_input), SUM(total_output), SUM(total_requests), SUM(cache_creation), SUM(cache_read), MAX(last_active) FROM users __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
+			for rows.Next() {
+				var key, name, last string
+				var ti, to, tr, cc, cr int64
+				var lastNull sql.NullString
+				if err := rows.Scan(&key, &name, &ti, &to, &tr, &cc, &cr, &lastNull); err != nil {
+					break
+				}
+				last = lastNull.String
+				_ = last
+				out["users"].(map[string]statsUser)[maskUserKey(key)] = statsUser{Name: name, TotalInputTokens: ti, TotalOutputTokens: to, TotalRequests: tr, CacheCreationTokens: cc, CacheReadTokens: cr, LastActive: lastNull.String}
 			}
-			last = lastNull.String
-			_ = last
-			out["users"].(map[string]statsUser)[maskUserKey(key)] = statsUser{Name: name, TotalInputTokens: ti, TotalOutputTokens: to, TotalRequests: tr, CacheCreationTokens: cc, CacheReadTokens: cr, LastActive: lastNull.String}
+			rows.Close()
 		}
-		rows.Close()
-	}
 
-	if rows := q(`SELECT date, user_key, SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cache_creation), SUM(cache_read) FROM usage_daily __WHERE__ GROUP BY date, user_key`, "", nil...); rows != nil {
-		daily := out["daily"].(map[string]map[string]statsDaily)
-		for rows.Next() {
-			var date, key string
-			var ti, to, tr, cc, cr int64
-			if err := rows.Scan(&date, &key, &ti, &to, &tr, &cc, &cr); err != nil {
-				break
-			}
-			mk := maskUserKey(key)
-			if daily[date] == nil {
-				daily[date] = map[string]statsDaily{}
-			}
-			daily[date][mk] = statsDaily{InputTokens: ti, OutputTokens: to, Requests: tr, CacheCreationTokens: cc, CacheReadTokens: cr}
-		}
-		rows.Close()
 	}
-
-	if rows := q(`SELECT model, SUM(tokens), SUM(requests) FROM usage_model __WHERE__ GROUP BY model`, "", nil...); rows != nil {
-		models := out["models"].(map[string]statsModelTokens)
-		for rows.Next() {
-			var model string
-			var tokens, reqs int64
-			if err := rows.Scan(&model, &tokens, &reqs); err != nil {
-				break
+	if needs.daily {
+		if rows := q(`SELECT date, user_key, SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cache_creation), SUM(cache_read) FROM usage_daily __WHERE__ GROUP BY date, user_key`, "", nil...); rows != nil {
+			daily := out["daily"].(map[string]map[string]statsDaily)
+			for rows.Next() {
+				var date, key string
+				var ti, to, tr, cc, cr int64
+				if err := rows.Scan(&date, &key, &ti, &to, &tr, &cc, &cr); err != nil {
+					break
+				}
+				mk := maskUserKey(key)
+				if daily[date] == nil {
+					daily[date] = map[string]statsDaily{}
+				}
+				daily[date][mk] = statsDaily{InputTokens: ti, OutputTokens: to, Requests: tr, CacheCreationTokens: cc, CacheReadTokens: cr}
 			}
-			models[model] = statsModelTokens{Tokens: tokens, Requests: reqs}
+			rows.Close()
 		}
-		rows.Close()
+
 	}
-
-	if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_hourly __WHERE__ GROUP BY date, hour`, "date >= ?", hourlyChartFloor(biztime.Now())); rows != nil {
-		hourly := out["hourly"].(map[string]map[string]statsHourly)
-		count := 0
-		_ = count
-		for rows.Next() {
-			var date, hour string
-			var rq, ti, to, cc, cr int64
-			if err := rows.Scan(&date, &hour, &rq, &ti, &to, &cc, &cr); err != nil {
-				break
+	if needs.models {
+		if rows := q(`SELECT model, SUM(tokens), SUM(requests) FROM usage_model __WHERE__ GROUP BY model`, "", nil...); rows != nil {
+			models := out["models"].(map[string]statsModelTokens)
+			for rows.Next() {
+				var model string
+				var tokens, reqs int64
+				if err := rows.Scan(&model, &tokens, &reqs); err != nil {
+					break
+				}
+				models[model] = statsModelTokens{Tokens: tokens, Requests: reqs}
 			}
-			if hourly[date] == nil {
-				hourly[date] = map[string]statsHourly{}
-			}
-			hourly[date][hour] = statsHourly{Requests: rq, InputTokens: ti, OutputTokens: to, CacheCreationTokens: cc, CacheReadTokens: cr}
+			rows.Close()
 		}
-		rows.Close()
+
 	}
-
-	if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "date >= ?", wideFloor); rows != nil {
-		dm := out["dailyModels"].(map[string]map[string]map[string]statsModelDay)
-		for rows.Next() {
-			var date, key, model string
-			var ti, to, tr int64
-			if err := rows.Scan(&date, &key, &model, &ti, &to, &tr); err != nil {
-				break
+	if needs.hourly {
+		if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_hourly __WHERE__ GROUP BY date, hour`, "date >= ?", hourlyChartFloor(biztime.Now())); rows != nil {
+			hourly := out["hourly"].(map[string]map[string]statsHourly)
+			count := 0
+			_ = count
+			for rows.Next() {
+				var date, hour string
+				var rq, ti, to, cc, cr int64
+				if err := rows.Scan(&date, &hour, &rq, &ti, &to, &cc, &cr); err != nil {
+					break
+				}
+				if hourly[date] == nil {
+					hourly[date] = map[string]statsHourly{}
+				}
+				hourly[date][hour] = statsHourly{Requests: rq, InputTokens: ti, OutputTokens: to, CacheCreationTokens: cc, CacheReadTokens: cr}
 			}
-			mk := maskUserKey(key)
-			if dm[date] == nil {
-				dm[date] = map[string]map[string]statsModelDay{}
-			}
-			if dm[date][mk] == nil {
-				dm[date][mk] = map[string]statsModelDay{}
-			}
-			dm[date][mk][model] = statsModelDay{InputTokens: ti, OutputTokens: to, Requests: tr}
+			rows.Close()
 		}
-		rows.Close()
+
 	}
-
-	if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "date >= ?", wideFloor); rows != nil {
-		dc := out["dailyClients"].(map[string]map[string]map[string]statsModelDay)
-		for rows.Next() {
-			var date, key, client string
-			var ti, to, tr int64
-			if err := rows.Scan(&date, &key, &client, &ti, &to, &tr); err != nil {
-				break
+	if needs.dailyModels {
+		if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "date >= ?", wideFloor); rows != nil {
+			dm := out["dailyModels"].(map[string]map[string]map[string]statsModelDay)
+			for rows.Next() {
+				var date, key, model string
+				var ti, to, tr int64
+				if err := rows.Scan(&date, &key, &model, &ti, &to, &tr); err != nil {
+					break
+				}
+				mk := maskUserKey(key)
+				if dm[date] == nil {
+					dm[date] = map[string]map[string]statsModelDay{}
+				}
+				if dm[date][mk] == nil {
+					dm[date][mk] = map[string]statsModelDay{}
+				}
+				dm[date][mk][model] = statsModelDay{InputTokens: ti, OutputTokens: to, Requests: tr}
 			}
-			mk := maskUserKey(key)
-			if dc[date] == nil {
-				dc[date] = map[string]map[string]statsModelDay{}
-			}
-			if dc[date][mk] == nil {
-				dc[date][mk] = map[string]statsModelDay{}
-			}
-			dc[date][mk][client] = statsModelDay{InputTokens: ti, OutputTokens: to, Requests: tr}
+			rows.Close()
 		}
-		rows.Close()
+
 	}
-
-	if rows := q(`SELECT date, user_key, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_daily_hourly __WHERE__ GROUP BY date, user_key, hour`, "", nil...); rows != nil {
-		dh := out["dailyHourly"].(map[string]map[string]map[string]statsHourly)
-		for rows.Next() {
-			var date, key, hour string
-			var rq, ti, to, cc, cr int64
-			if err := rows.Scan(&date, &key, &hour, &rq, &ti, &to, &cc, &cr); err != nil {
-				break
+	if needs.clients {
+		if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "date >= ?", wideFloor); rows != nil {
+			dc := out["dailyClients"].(map[string]map[string]map[string]statsModelDay)
+			for rows.Next() {
+				var date, key, client string
+				var ti, to, tr int64
+				if err := rows.Scan(&date, &key, &client, &ti, &to, &tr); err != nil {
+					break
+				}
+				mk := maskUserKey(key)
+				if dc[date] == nil {
+					dc[date] = map[string]map[string]statsModelDay{}
+				}
+				if dc[date][mk] == nil {
+					dc[date][mk] = map[string]statsModelDay{}
+				}
+				dc[date][mk][client] = statsModelDay{InputTokens: ti, OutputTokens: to, Requests: tr}
 			}
-			mk := maskUserKey(key)
-			if dh[date] == nil {
-				dh[date] = map[string]map[string]statsHourly{}
-			}
-			if dh[date][mk] == nil {
-				dh[date][mk] = map[string]statsHourly{}
-			}
-			dh[date][mk][hour] = statsHourly{Requests: rq, InputTokens: ti, OutputTokens: to, CacheCreationTokens: cc, CacheReadTokens: cr}
+			rows.Close()
 		}
-		rows.Close()
+
 	}
-
-	if rows := q(`SELECT id, time, user_name, status_code, error, path, model FROM errors __WHERE__ ORDER BY id DESC LIMIT 200`, "", nil...); rows != nil {
-		errs := out["errors"].([]statsError)
-		for rows.Next() {
-			var e statsError
-			var id int64
-			var ts sql.NullString
-			if err := rows.Scan(&id, &ts, &e.User, &e.StatusCode, &e.Error, &e.Path, &e.Model); err != nil {
-				break
+	if needs.hourlyByUser {
+		if rows := q(`SELECT date, user_key, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_daily_hourly __WHERE__ GROUP BY date, user_key, hour`, "", nil...); rows != nil {
+			dh := out["dailyHourly"].(map[string]map[string]map[string]statsHourly)
+			for rows.Next() {
+				var date, key, hour string
+				var rq, ti, to, cc, cr int64
+				if err := rows.Scan(&date, &key, &hour, &rq, &ti, &to, &cc, &cr); err != nil {
+					break
+				}
+				mk := maskUserKey(key)
+				if dh[date] == nil {
+					dh[date] = map[string]map[string]statsHourly{}
+				}
+				if dh[date][mk] == nil {
+					dh[date][mk] = map[string]statsHourly{}
+				}
+				dh[date][mk][hour] = statsHourly{Requests: rq, InputTokens: ti, OutputTokens: to, CacheCreationTokens: cc, CacheReadTokens: cr}
 			}
-			e.ID = id
-			e.Time = ts.String
-			errs = append(errs, e)
+			rows.Close()
 		}
-		out["errors"] = errs
-		rows.Close()
+
+	}
+	if needs.errors {
+		if rows := q(`SELECT id, time, user_name, status_code, error, path, model FROM errors __WHERE__ ORDER BY id DESC LIMIT 200`, "", nil...); rows != nil {
+			errs := out["errors"].([]statsError)
+			for rows.Next() {
+				var e statsError
+				var id int64
+				var ts sql.NullString
+				if err := rows.Scan(&id, &ts, &e.User, &e.StatusCode, &e.Error, &e.Path, &e.Model); err != nil {
+					break
+				}
+				e.ID = id
+				e.Time = ts.String
+				errs = append(errs, e)
+			}
+			out["errors"] = errs
+			rows.Close()
+		}
 	}
 	_ = wideFloor
 	return out, nil
@@ -741,7 +862,7 @@ func (s *Server) hourlyModels(ctx context.Context, suffixFilter []string, floor 
 }
 
 // profileDaily / profileDailyModels power the per-profile stacked charts.
-func (s *Server) profileDaily(ctx context.Context, suffixFilter []string, wideFloor string) (map[string]map[string]statsDaily, map[string]map[string]map[string]statsModelDay, error) {
+func (s *Server) profileDaily(ctx context.Context, suffixFilter []string, wideFloor string, includeModels bool) (map[string]map[string]statsDaily, map[string]map[string]map[string]statsModelDay, error) {
 	daily := map[string]map[string]statsDaily{}
 	dailyModels := map[string]map[string]map[string]statsModelDay{}
 	where, binds, skip := statsWhere(suffixFilter)
@@ -767,6 +888,9 @@ func (s *Server) profileDaily(ctx context.Context, suffixFilter []string, wideFl
 		daily[profile][date] = statsDaily{InputTokens: ti, OutputTokens: to, Requests: tr, CacheCreationTokens: cc, CacheReadTokens: cr}
 	}
 	rows.Close()
+	if !includeModels {
+		return daily, dailyModels, nil
+	}
 
 	preds := []string{}
 	args := []any{}
