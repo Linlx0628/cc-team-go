@@ -8,6 +8,20 @@ import (
 	"time"
 )
 
+func (s *Store) pointUsageTable() upsertTable {
+	sums := func(col string) string { return col + " = {t}" + col + " + {x}" + col }
+	return upsertTable{
+		name: "point_usage",
+		cols: []string{"user_key", "granularity", "bucket_start", "billing_weighted_tokens", "requests", "updated_at"},
+		pk:   []string{"user_key", "granularity", "bucket_start"},
+		updates: []string{
+			sums("billing_weighted_tokens"),
+			sums("requests"),
+			"updated_at = " + s.greatest("{t}updated_at", "{x}updated_at"),
+		},
+	}
+}
+
 // Point granularities stored in point_usage.granularity.
 const (
 	PointGranularityDay   = "day"
@@ -124,17 +138,7 @@ func (s *Store) writePoints(ctx context.Context, tx *sql.Tx, records []PointReco
 	for k, v := range buckets {
 		rows = append(rows, []any{k.userKey, k.granularity, k.bucketStart, v.billing, v.requests, v.updated})
 	}
-	pointUsage := upsertTable{
-		name: "point_usage",
-		cols: []string{"user_key", "granularity", "bucket_start", "billing_weighted_tokens", "requests", "updated_at"},
-		pk:   []string{"user_key", "granularity", "bucket_start"},
-		updates: []string{
-			"billing_weighted_tokens = billing_weighted_tokens + {x}billing_weighted_tokens",
-			"requests = requests + {x}requests",
-			"updated_at = " + s.greatest("updated_at", "{x}updated_at"),
-		},
-	}
-	if err := s.execUpsert(ctx, tx, pointUsage, rows); err != nil {
+	if err := s.execUpsert(ctx, tx, s.pointUsageTable(), rows); err != nil {
 		return err
 	}
 

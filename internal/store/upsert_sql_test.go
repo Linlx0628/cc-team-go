@@ -30,6 +30,11 @@ func TestUpsertSQLQualifiesTargetColumns(t *testing.T) {
 			tbl:  s.usageSessionTable(),
 			want: []string{"usage_session.first_seen", "usage_session.last_seen"},
 		},
+		{
+			name: "point_usage",
+			tbl:  s.pointUsageTable(),
+			want: []string{"point_usage.billing_weighted_tokens", "point_usage.requests", "point_usage.updated_at"},
+		},
 	} {
 		q := s.insertSQL(tc.tbl, 1)
 		if strings.Contains(q, "{t}") {

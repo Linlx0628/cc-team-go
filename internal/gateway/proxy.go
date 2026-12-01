@@ -274,6 +274,9 @@ func (g *Gateway) executeCandidate(w http.ResponseWriter, r *http.Request, cfg *
 	defer leave()
 	now := g.now()
 	resolved := resolveModelAlias(cand.Profile, rc.Model, now)
+	if g.deps.OnUpstream != nil {
+		g.deps.OnUpstream()
+	}
 	body := rc.Body
 	if resolved != "" && resolved != rc.Model {
 		if updated, err := setBodyModel(body, resolved); err == nil {

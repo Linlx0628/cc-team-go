@@ -82,6 +82,20 @@ type Service struct {
 	obsCursors map[string]int
 }
 
+// dayExpr returns a portable Beijing-date expression for a TEXT UTC timestamp
+// column. SQLite has date(); PostgreSQL needs a cast; MySQL needs STR_TO_DATE
+// because the stored value is RFC3339 (T/Z), which DATE_ADD does not parse.
+func (s *Service) dayExpr() string {
+	switch s.d.Name() {
+	case "postgres":
+		return "to_char((time::timestamptz) AT TIME ZONE 'Asia/Shanghai', 'YYYY-MM-DD')"
+	case "mysql":
+		return "DATE_FORMAT(DATE_ADD(STR_TO_DATE(SUBSTRING(time,1,19), '%Y-%m-%dT%H:%i:%s'), INTERVAL 8 HOUR), '%Y-%m-%d')"
+	default:
+		return "date(time, '+8 hours')"
+	}
+}
+
 type idleEpisode struct {
 	hour     string
 	lastSeen time.Time

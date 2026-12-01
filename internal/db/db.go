@@ -31,6 +31,10 @@ type Dialect struct {
 	name string
 }
 
+// NewDialect builds a Dialect for name. Intended for tests and tools that
+// need dialect-specific SQL without opening a database.
+func NewDialect(name string) *Dialect { return &Dialect{name: name} }
+
 // Name returns postgres, mysql or sqlite.
 func (d *Dialect) Name() string { return d.name }
 

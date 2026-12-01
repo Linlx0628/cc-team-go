@@ -306,9 +306,10 @@ func (s *Service) Alerts(ctx context.Context, from, to string, limit int) ([]Ale
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	q := `SELECT id, time, COALESCE(user_key, ''), COALESCE(user_name, ''), COALESCE(kind, ''), COALESCE(detail, ''), seen
-		FROM production_alerts WHERE date(time, '+8 hours') >= ? AND date(time, '+8 hours') <= ?
-		ORDER BY time DESC LIMIT ?`
+	day := s.dayExpr()
+	q := fmt.Sprintf(`SELECT id, time, COALESCE(user_key, ''), COALESCE(user_name, ''), COALESCE(kind, ''), COALESCE(detail, ''), seen
+		FROM production_alerts WHERE %s >= ? AND %s <= ?
+		ORDER BY time DESC LIMIT ?`, day, day)
 	rs, err := s.db.QueryContext(ctx, s.d.Rebind(q), from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("production: alerts query: %w", err)
@@ -339,8 +340,9 @@ func (s *Service) UnreadIdle(ctx context.Context) (int64, error) {
 
 // AlertCounts returns the unseen alert count per member for the range.
 func (s *Service) AlertCounts(ctx context.Context, from, to string) (map[string]int64, error) {
-	q := `SELECT COALESCE(user_key, ''), COUNT(*) FROM production_alerts
-		WHERE seen = 0 AND date(time, '+8 hours') >= ? AND date(time, '+8 hours') <= ? GROUP BY user_key`
+	day := s.dayExpr()
+	q := fmt.Sprintf(`SELECT COALESCE(user_key, ''), COUNT(*) FROM production_alerts
+		WHERE seen = 0 AND %s >= ? AND %s <= ? GROUP BY user_key`, day, day)
 	rs, err := s.db.QueryContext(ctx, s.d.Rebind(q), from, to)
 	if err != nil {
 		return nil, fmt.Errorf("production: alert counts: %w", err)

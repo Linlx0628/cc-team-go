@@ -150,6 +150,9 @@ type Deps struct {
 	// Retry429Mode is "retry-after" to reproduce the legacy behaviour of
 	// passing a 429 through instead of retrying when Retry-After > 20s.
 	Retry429Mode string
+	// OnUpstream, when set, is called once for every upstream dispatch attempt
+	// (including failover retries). Used by /metrics cc_team_upstream_requests_total.
+	OnUpstream func()
 }
 
 // ProductionObserver receives request bodies for production tool-event

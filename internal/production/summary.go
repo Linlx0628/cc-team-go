@@ -189,9 +189,9 @@ func (s *Service) UserReport(ctx context.Context, userKey, from, to string) (Use
 	fileTools := fileToolSet(ExtractOptions{FileTools: settingsToolSet(settings)})
 	out := UserReportResult{UserKey: userKey, From: from, To: to, Days: []dayRow{}, Files: []fileRow{}, Languages: []languageRow{}, Tools: []toolRow{}}
 
-	q := `SELECT COALESCE(user_name, ''), COALESCE(date(time, '+8 hours'), ''), tool, COALESCE(ext, ''), COALESCE(cmd_class, ''),
+	q := fmt.Sprintf(`SELECT COALESCE(user_name, ''), COALESCE(%s, ''), tool, COALESCE(ext, ''), COALESCE(cmd_class, ''),
 		COALESCE(outcome, ''), lines_add, lines_del, COALESCE(file_path, '')
-		FROM tool_events WHERE user_key = ? AND time >= ? AND time < ?`
+		FROM tool_events WHERE user_key = ? AND time >= ? AND time < ?`, s.dayExpr())
 	rs, err := s.db.QueryContext(ctx, s.d.Rebind(q), userKey, start, end)
 	if err != nil {
 		return out, fmt.Errorf("production: user report query: %w", err)

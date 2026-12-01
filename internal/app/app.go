@@ -171,6 +171,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 		Concurrency:   a.Concur,
 		Production:    productionObserver{svc: a.Produce},
 		VisionBridge:  a.Vision,
+		OnUpstream:    a.Metrics.IncUpstream,
 	})
 	if err != nil {
 		sqlDB.Close()
