@@ -95,6 +95,7 @@ type statsQuotaCell struct {
 // handleStats serves GET /api/stats. The payload mirrors the legacy shapes so
 // the Vue dashboard can be ported without a translation layer.
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	cfg := s.cfg.Current()
 	now := s.now()
 	q := r.URL.Query()
@@ -254,6 +255,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	w.Header().Set("Server-Timing", fmt.Sprintf("stats;dur=%.1f", float64(time.Since(started).Microseconds())/1000))
 	writeJSON(w, http.StatusOK, data)
 }
 
