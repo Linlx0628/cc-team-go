@@ -44,6 +44,8 @@
 | 操作日志（audit_log 3000 条） | ✅ | 配置/申请分类 |
 | 预算与异常告警（月度预算/7日P95异常/告警确认） | ✅ | `GET/POST /api/budget-alerts*`；`budget_alerts` 表；leader worker 默认 15 分钟巡检，热路径零开销 |
 | 评审质量与合并门禁（P0-4） | ✅ | `GET /api/review/quality`（趋势/Top 类型/未解决）、`GET /api/review/gate?repo=`（Bearer Token，统计全部未解决积压）；热路径零开销 |
+| 成本归因（P0-3） | ✅ | 项目/仓库/成员加权 Token 与等值成本、CSV；项目来自 `X-CC-Project`，异步记账顺带聚合，零逐请求写 |
+| 缓存洞察（P1-3） | ✅ | 模型/成员/会话命中率、写入成本、ROI 与回本需读、自动诊断；只读聚合 |
 | 一键诊断包（Diagnostics Bundle） | ✅ | `GET /api/diagnostics` + `cc-team -diagnostics`；配置/Key/Webhook 脱敏，含 DB/共享状态检查、迁移、最近错误/审计、进程/数据面快照 |
 | 通知（飞书/钉钉/企微/ServerChan/Bark/SMTP、站内信） | ✅ | 6 渠道 + incident 去重 |
 | 上游额度（21 平台目录、10 个查询实现 + 2 站点型 Sub2API/NewAPI + 百炼控制台两张卡） | ✅ | 缺 AK/SK 时可控制台令牌；浏览器一键授权（回环） |
