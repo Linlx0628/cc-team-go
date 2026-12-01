@@ -152,3 +152,41 @@ func legacyMultipart(t *testing.T, src, configPath string) ([]byte, string) {
 	_ = mw.Close()
 	return buf.Bytes(), mw.FormDataContentType()
 }
+
+func TestLegacyConfigOnlyImport(t *testing.T) {
+	env := newTestEnv(t)
+	csrf := env.login()
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("config", "config.json")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	_, _ = part.Write([]byte(`{"dashboardPassword":"legacy-only-pass","profiles":{"GLM":{"suffix":"glm","name":"GLM","protocol":"anthropic","upstream":"https://example.invalid"}}}`))
+	_ = mw.Close()
+
+	resp, raw := env.request(http.MethodPost, "/api/migrations/legacy/config", buf.Bytes(), mw.FormDataContentType(), csrf)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("config import status=%d body=%s", resp.StatusCode, raw)
+	}
+	var out struct {
+		Applied  bool   `json:"applied"`
+		Profiles int    `json:"profiles"`
+		Users    int    `json:"users"`
+		Path     string `json:"configPath"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !out.Applied || out.Profiles == 0 || out.Path == "" {
+		t.Fatalf("unexpected result: %+v", out)
+	}
+	cur := env.srv.cfg.Current()
+	if _, ok := cur.Profiles["GLM"]; !ok {
+		t.Fatalf("profile not imported: %+v", cur.Profiles)
+	}
+	if cur.DashboardPassword == "legacy-only-pass" {
+		t.Fatalf("legacy dashboard password must not overwrite current admin password")
+	}
+}

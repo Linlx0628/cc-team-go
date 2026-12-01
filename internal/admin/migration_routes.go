@@ -22,6 +22,7 @@ const (
 	legacyUploadLimit  = int64(512 << 20) // 512 MiB
 	legacyAnalyzeLimit = 3 * time.Minute
 	legacyImportLimit  = 30 * time.Minute
+	legacyConfigLimit  = 8 << 20 // 8 MiB
 )
 
 var legacyMigrationRunning atomic.Bool
@@ -56,6 +57,7 @@ func (s *Server) registerMigrationRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/migrations/legacy", s.adminRead(s.handleMigrationInfo))
 	mux.Handle("POST /api/migrations/legacy/analyze", s.adminWrite(s.handleMigrationAnalyze))
 	mux.Handle("POST /api/migrations/legacy/import", s.adminWrite(s.handleMigrationImport))
+	mux.Handle("POST /api/migrations/legacy/config", s.adminWrite(s.handleLegacyConfigImport))
 }
 
 func (s *Server) handleMigrationInfo(w http.ResponseWriter, r *http.Request) {
@@ -68,6 +70,8 @@ func (s *Server) handleMigrationInfo(w http.ResponseWriter, r *http.Request) {
 		"tables":      len(etl.Tables),
 		"maxUploadMB": legacyUploadLimit >> 20,
 		"configPath":  s.cfg.Path(),
+		"profiles":    len(cfg.Profiles),
+		"users":       len(cfg.Users),
 		"hint":        "上传旧版 token-monitor 的 data.db；如需沿用旧方案/成员/Key，可同时上传旧 config.json（会覆盖当前配置，导入前自动备份）。",
 	})
 }
@@ -166,10 +170,43 @@ func (s *Server) handleMigrationImport(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if !errors.Is(err, http.ErrMissingFile) {
 		out.Warnings = append(out.Warnings, "读取 config.json 失败："+err.Error())
+	} else if len(s.cfg.Current().Profiles) == 0 {
+		out.Warnings = append(out.Warnings, "未选择 config.json：本次只迁移了统计数据，方案与成员配置仍为空。请使用「仅导入旧 config.json」补齐。")
 	}
 	detail := fmt.Sprintf("source=%s read=%d written=%d config=%v", name, out.TotalRead, out.TotalWrite, out.ConfigApplied)
 	s.auditCategory(r, "admin", "migration.legacy", name, detail)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// handleLegacyConfigImport lets operators restore the legacy business
+// configuration without re-running the (insert-only) database ETL.
+func (s *Server) handleLegacyConfigImport(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, legacyConfigLimit)
+	file, header, err := r.FormFile("config")
+	if err != nil {
+		s.writeAPIError(w, r, apiErrorf(http.StatusBadRequest, "migration_config_required", "请选择旧版 config.json 文件"))
+		return
+	}
+	defer file.Close()
+	if header.Size <= 0 {
+		s.writeAPIError(w, r, apiErrorf(http.StatusBadRequest, "migration_config_empty", "配置文件为空"))
+		return
+	}
+	backup, applied, cfgErr := s.applyLegacyConfig(r.Context(), file)
+	if cfgErr != nil {
+		s.auditCategory(r, "admin", "migration.legacy.config.failed", header.Filename, cfgErr.Error())
+		s.writeAPIError(w, r, apiErrorf(http.StatusBadRequest, "migration_config_failed", "%v", cfgErr))
+		return
+	}
+	cfg := s.cfg.Current()
+	s.auditCategory(r, "admin", "migration.legacy.config", header.Filename, fmt.Sprintf("applied=%v profiles=%d users=%d backup=%s", applied, len(cfg.Profiles), len(cfg.Users), backup))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied":    applied,
+		"backup":     backup,
+		"configPath": s.cfg.Path(),
+		"profiles":   len(cfg.Profiles),
+		"users":      len(cfg.Users),
+	})
 }
 
 // acceptLegacyUpload stores the uploaded SQLite file in an owner-only temp
@@ -301,6 +338,8 @@ func (s *Server) applyLegacyConfig(ctx context.Context, file io.Reader) (backup 
 	}); err != nil {
 		return backup, false, err
 	}
+	cur := s.cfg.Current()
+	s.log.Info("legacy config imported", "path", s.cfg.Path(), "backup", backup, "profiles", len(cur.Profiles), "users", len(cur.Users))
 	return backup, true, nil
 }
 
