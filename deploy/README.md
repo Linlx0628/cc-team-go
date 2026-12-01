@@ -53,6 +53,32 @@ docker compose -f docker-compose.external.yml ps
 - 该文件只启动 `cc-team` 一个容器，不会创建 postgres/redis/minio；
 - **单实例默认 `CC_STATE_DRIVER=memory`，不需要 Redis**；只有多副本/负载均衡才填 `CC_REDIS_URL` 并设 `CC_STATE_DRIVER=redis`，否则每个实例各算各的限流。
 
+### 外部数据库连不上（timeout / connection refused）
+
+容器日志出现 `dial error: timeout` 时，先区分是 **宿主机** 还是 **容器内部** 连不上：
+
+```bash
+# 宿主机测试（把地址/端口换成实际值）
+timeout 5 bash -c '</dev/tcp/数据库地址/端口' && echo host-open || echo host-blocked
+
+# 容器内部测试（Alpine 自带 busybox nc）
+docker compose -f docker-compose.external.yml run --rm   --entrypoint /bin/busybox cc-team nc -vz -w 5 数据库地址 端口
+```
+
+- **宿主机也 timeout**：云数据库白名单/安全组没放行本机出口 IP。把 `curl -s ifconfig.me` 得到的服务器公网 IP 加到 PG 白名单，并确认端口已开放。
+- **宿主机通、容器 timeout**：CentOS/RHEL 上常见 firewalld 拦截 Docker 转发。检查并修复：
+
+```bash
+sudo sysctl -w net.ipv4.ip_forward=1
+sudo firewall-cmd --permanent --zone=trusted --add-interface=docker0
+sudo firewall-cmd --permanent --add-masquerade
+sudo firewall-cmd --reload
+sudo systemctl restart docker
+```
+
+- 仍不通可临时验证是否 Docker 网络问题：`docker run --rm --network host alpine:3.22 /bin/busybox nc -vz -w 5 数据库地址 端口`；host 网络能通而 bridge 不通，就是上面的转发/防火墙问题。
+- 若云库不允许改白名单，可改用宿主机原生二进制部署（systemd），与宿主机共享网络，或使用 SSH 隧道 / 内网专线。
+
 ## 国内网络构建（Go module 拉取失败）
 
 如果 `docker compose up -d --build` 报：
