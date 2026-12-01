@@ -1,6 +1,6 @@
-# CC Team 使用手册
+# CC-Team AI网关系统 使用手册
 
-CC Team 是一套**团队 AI 编码网关**：一个服务同时代理 Claude Code（Anthropic 协议）与 Codex（OpenAI 协议），用「虚拟 Key」管理团队成员，提供 Token 统计、峰谷配额、方案组调度、产出质量分析与可视化工作台。
+CC-Team AI网关系统是一套**团队 AI 编码网关**：一个服务同时代理 Claude Code（Anthropic 协议）与 Codex（OpenAI 协议），用「虚拟 Key」管理团队成员，提供 Token 统计、峰谷配额、方案组调度、产出质量分析与可视化工作台。
 
 成员通过虚拟 Key 接入，真实上游 Key 永不暴露；管理员在面板上看到所有人的用量、配额与产出质量。
 

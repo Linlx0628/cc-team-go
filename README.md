@@ -1,4 +1,4 @@
-# CC Team（Go 后端）
+# CC-Team AI网关系统（Go 后端）
 
 面向 Claude Code 与 Codex 团队的 AI 编码网关 + 管理后台。数据面把 Anthropic Messages
 （`/v1/messages`）与 OpenAI Responses（`/v1/responses`）请求透明转发到多个上游，控制面提供

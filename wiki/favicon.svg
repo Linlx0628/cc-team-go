@@ -1,9 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
-  <!-- CC Team favicon: tile with strokes/dot optically thickened for 16-32px rendering. -->
-  <rect width="96" height="96" rx="22" fill="#2f6e50"/>
-  <g fill="none" stroke="#fbfbf8" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" transform="translate(48 48) scale(0.88) translate(-48 -48)">
-    <path d="M37 26.5 H31.5 Q20.5 26.5 20.5 37.5 V58.5 Q20.5 69.5 31.5 69.5 H37"/>
-    <path d="M59 26.5 H64.5 Q75.5 26.5 75.5 37.5 V58.5 Q75.5 69.5 64.5 69.5 H59"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <rect width="40" height="40" rx="11" fill="#1e5c43"/>
+  <g fill="none" stroke="#f4fbf2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 13.5h6.2M11 20h6.2M11 26.5h6.2" stroke-width="2.1"/>
+    <path d="M17.2 13.5 21 20l-3.8 6.5M17.2 20H21" stroke-width="2.1"/>
+    <circle cx="11" cy="13.5" r="1.5" fill="#f4fbf2" stroke="none"/>
+    <circle cx="11" cy="20" r="1.5" fill="#f4fbf2" stroke="none"/>
+    <circle cx="11" cy="26.5" r="1.5" fill="#f4fbf2" stroke="none"/>
+    <path d="M22 20h7.6M26.7 17.2 29.9 20l-3.2 2.8" stroke-width="2.1"/>
   </g>
-  <circle cx="48" cy="48" r="6.2" fill="#fbfbf8"/>
 </svg>
