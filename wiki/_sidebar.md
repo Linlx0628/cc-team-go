@@ -11,6 +11,7 @@
   - [方案组调度](schedule.md)
   - [用户与配额管理](users.md)
   - [预算告警](budget-alerts.md)
+  - [旧版数据迁移](migration.md)
   - [评审质量与合并门禁](review-quality.md)
   - [成本归因](cost-attribution.md)
   - [缓存洞察](cache-insights.md)

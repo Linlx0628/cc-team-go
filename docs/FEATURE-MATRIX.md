@@ -47,6 +47,7 @@
 | 成本归因（P0-3） | ✅ | 项目/仓库/成员加权 Token 与等值成本、CSV；项目来自 `X-CC-Project`，异步记账顺带聚合，零逐请求写 |
 | 缓存洞察（P1-3） | ✅ | 模型/成员/会话命中率、写入成本、ROI 与回本需读、自动诊断；只读聚合 |
 | 周报/月报（P1-4） | ✅ | 每周/月定时摘要推送，Leader 触发+共享状态去重，手动发送可验证渠道 |
+| 旧版数据迁移（页面内上传 data.db） | ✅ | `GET /api/migrations/legacy`、`POST …/analyze`、`POST …/import`；ETL dry-run 预检、MIGRATE 确认+备份勾选、行数校验、可选导入旧 config.json（保留部署配置并备份）；SQLite 魔数校验、512MB 上限、并发互斥、审计 |
 | 一键诊断包（Diagnostics Bundle） | ✅ | `GET /api/diagnostics` + `cc-team -diagnostics`；配置/Key/Webhook 脱敏，含 DB/共享状态检查、迁移、最近错误/审计、进程/数据面快照 |
 | 通知（飞书/钉钉/企微/ServerChan/Bark/SMTP、站内信） | ✅ | 6 渠道 + incident 去重 |
 | 上游额度（21 平台目录、10 个查询实现 + 2 站点型 Sub2API/NewAPI + 百炼控制台两张卡） | ✅ | 缺 AK/SK 时可控制台令牌；浏览器一键授权（回环） |

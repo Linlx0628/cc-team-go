@@ -504,6 +504,17 @@ WHERE user_key = 'jx-…' AND date >= date_trunc('month', now())::date;
 - 关闭：取消「启用预算规则评估」并保存；历史告警保留，可在页面确认或按运维策略归档。
 - 时区：月度/今日均按北京时间计算；数据库里的 `date` 是北京时间日期字符串。
 
+## 旧版数据迁移（后台页面）
+
+从旧 Node.js 网关切换到 Go 版本时，可在后台「设置 → 系统与运维 → 数据迁移」完成：上传 `data.db` → 预检（只读，显示 32 张表行数）→ 勾选备份 + 输入 `MIGRATE` → 导入并显示校验结果。
+
+- 必需文件：旧 `token-monitor/data.db`（SQLite）；可选旧 `config.json`（方案/成员/Key/额度池/通知）。
+- 导入旧 config 会接管业务配置，但保留当前部署配置（listen/database/redis/state/blob/admin 口令）及预算/报表/智能路由；覆盖前自动备份为 `<config>.pre-migration-<时间>`。
+- 只插入不覆盖，重复执行按主键跳过；正式切换建议停旧进程、`sqlite3 .backup` 快照、在空目标库导入一次。
+- 单文件上限 512MB；SQLite 作为目标库时建议低峰执行。
+- 等价 CLI：`./bin/cc-etl -source … -target-driver … -target-dsn … [-dry-run|-verify]`。
+- 详见 `wiki/migration.md`。
+
 ## 诊断包（排障第一入口）
 
 值班遇到 400/429/SSE 卡住/响应慢时，先导出诊断包，不要逐页翻：

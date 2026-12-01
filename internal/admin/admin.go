@@ -198,6 +198,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	s.registerBudgetRoutes(mux)
 	s.registerReportRoutes(mux)
 	s.registerSmartRoutes(mux)
+	s.registerMigrationRoutes(mux)
 
 	// Writes: authenticated + CSRF.
 	mux.Handle("POST /api/settings", s.adminWrite(s.handleSettingsSave))
