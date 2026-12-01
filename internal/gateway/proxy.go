@@ -87,9 +87,15 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 			return
 		}
 	}
+	// Points billing is resolved before the group-suffix guard: a points member
+	// may direct-connect an opted-in plan and must therefore be exempted below.
+	pointsMode := g.deps.RateSelector.PointsMode(rc.UserKey)
 	// Legacy group-suffix restriction: a non-super member cannot address a
-	// profile that participates in a failover group directly.
-	if ib.Suffix != "" && !rc.SuperUser && cfg.RestrictGroupSuffix && isGroupMember(cfg, rc.Protocol, profile.Name) && anyGroupHasFailover(cfg, rc.Protocol) {
+	// profile that participates in a failover group directly. plans opted into
+	// allowDirectConnect are the exception, but only for points-billing members
+	// (quota-pool members keep group scheduling/failover).
+	directConnectAllowed := pointsMode && profile.AllowDirectConnect
+	if ib.Suffix != "" && !rc.SuperUser && cfg.RestrictGroupSuffix && isGroupMember(cfg, rc.Protocol, profile.Name) && anyGroupHasFailover(cfg, rc.Protocol) && !directConnectAllowed {
 		writeGroupMemberRestricted(w, rc.Protocol, profile.Name)
 		return
 	}
@@ -158,7 +164,6 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 		}()
 	}
 
-	pointsMode := g.deps.RateSelector.PointsMode(rc.UserKey)
 	candidates := g.buildCandidates(cfg, rc, ib, pointsMode)
 	if len(candidates) == 0 && profile != nil {
 		// Legacy fallback: a default-entry request with no usable group member

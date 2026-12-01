@@ -8,6 +8,7 @@ import (
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/points"
 	"cc-team-go/internal/quota"
+	"cc-team-go/internal/schedule"
 	"cc-team-go/internal/store"
 )
 
@@ -126,6 +127,7 @@ func (s *Server) legacyPreferredProfiles(ctx context.Context, cfg *config.Config
 		"pointsMode":      pointsMode(cfg, m.Key),
 		"allowSelfSelect": cfg.PointSettings.AllowSelfSelect,
 		"plans":           plans,
+		"auto":            preferredAuto(cfg, time.Now()),
 	}
 }
 
@@ -138,6 +140,24 @@ func (s *Server) preferredPlans(cfg *config.Config, m *memberSession) map[string
 	out := map[string][]map[string]any{
 		string(config.ProtocolAnthropic): {},
 		string(config.ProtocolResponses): {},
+	}
+	groupMembers := map[config.Protocol]map[string]bool{}
+	members := func(protocol config.Protocol) map[string]bool {
+		if set, ok := groupMembers[protocol]; ok {
+			return set
+		}
+		group, _ := schedule.Resolve(cfg, protocol, now)
+		set := map[string]bool{}
+		for _, name := range schedule.GroupMembers(cfg, protocol, group) {
+			set[name] = true
+			// Group members are config profile keys; older configs may carry a
+			// display name distinct from the key, so accept both spellings.
+			if p := cfg.Profiles[name]; p != nil && p.Name != "" {
+				set[p.Name] = true
+			}
+		}
+		groupMembers[protocol] = set
+		return set
 	}
 	for _, p := range s.profilesFor(cfg, m, "") {
 		if pointsOn && !p.PointsEligible {
@@ -180,11 +200,64 @@ func (s *Server) preferredPlans(cfg *config.Config, m *memberSession) map[string
 			"inPeak":             quota.IsPeak(p.PeakHours, now),
 			"tags":               p.PointTags,
 			"directUrl":          direct,
+			// inGroup: this plan is a member of the protocol's effective group
+			// right now (so the suffix-less group entry reaches it).
+			"inGroup": members(p.Protocol)[p.Name],
+			// directConnect mirrors the plan's config flag: the direct /<suffix>
+			// URL becomes usable for points-billing members when this is true.
+			"directConnect": p.AllowDirectConnect,
 		}
 		key := string(p.Protocol)
 		out[key] = append(out[key], row)
 	}
 	return out
+}
+
+// preferredAuto mirrors the legacy buildPreferredProfiles().auto[protocol]
+// entry: it describes the group the gateway would use right now (override >
+// rule > base) so the member picker can render an "auto" row next to the
+// explicit plans. Empty groups degrade to available=false rather than null.
+func preferredAuto(cfg *config.Config, now time.Time) map[string]any {
+	out := map[string]any{}
+	for _, protocol := range []config.Protocol{config.ProtocolAnthropic, config.ProtocolResponses} {
+		group, source := schedule.Resolve(cfg, protocol, now)
+		entry := map[string]any{
+			"groupName":  autoGroupLabel(group),
+			"source":     source,
+			"available":  false,
+			"headSuffix": "",
+			"headName":   "",
+			"inPeak":     false,
+			"candidates": []any{},
+		}
+		members := schedule.GroupMembers(cfg, protocol, group)
+		candidates := make([]any, 0, len(members))
+		for _, name := range members {
+			p := cfg.Profiles[name]
+			if p == nil {
+				continue
+			}
+			candidates = append(candidates, map[string]any{"suffix": p.Suffix, "name": p.Name})
+			if len(candidates) == 1 {
+				entry["headSuffix"] = p.Suffix
+				entry["headName"] = p.Name
+				entry["inPeak"] = quota.IsPeak(p.PeakHours, now)
+			}
+		}
+		entry["candidates"] = candidates
+		entry["available"] = len(candidates) > 0
+		out[string(protocol)] = entry
+	}
+	return out
+}
+
+// autoGroupLabel renders the legacy group label: the base group is shown as
+// 「基础组」, named groups keep their name.
+func autoGroupLabel(group string) string {
+	if group == "" || group == schedule.BaseGroupName {
+		return "基础组"
+	}
+	return group
 }
 
 func asInt64(v any) int64 {

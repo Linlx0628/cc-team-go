@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"cc-team-go/internal/biztime"
+	"cc-team-go/internal/config"
 )
 
 // These tests lock the member-insights contracts added for the parity work:
@@ -239,5 +240,48 @@ func TestPreferredPlansCarryNamesAndRates(t *testing.T) {
 	prefPlans, _ := pref["plans"].(map[string]any)
 	if len(prefPlans["anthropic"].([]any)) == 0 {
 		t.Fatalf("my-usage preferredProfiles.plans = %v", prefPlans)
+	}
+}
+
+func TestPreferredPlansCarryGroupAndDirectConnect(t *testing.T) {
+	e := newTestEnv(t, func(cfg *config.Config) {
+		cfg.DefaultProfileGroup = []string{"p1"}
+		cfg.Profiles["p1"].AllowDirectConnect = true
+	})
+	rec, body := e.do(t, http.MethodGet, "/api/my-preferred-profile", keyPoints, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d body %v", rec.Code, body)
+	}
+	plans, _ := body["plans"].(map[string]any)
+	anthropic, _ := plans["anthropic"].([]any)
+	if len(anthropic) == 0 {
+		t.Fatalf("plans.anthropic = %v", plans["anthropic"])
+	}
+	row, _ := anthropic[0].(map[string]any)
+	if row["inGroup"] != true {
+		t.Fatalf("inGroup = %v, want true (p1 is the base group member)", row["inGroup"])
+	}
+	if row["directConnect"] != true {
+		t.Fatalf("directConnect = %v, want true", row["directConnect"])
+	}
+
+	auto, _ := body["auto"].(map[string]any)
+	anth, _ := auto["anthropic"].(map[string]any)
+	if anth["available"] != true || anth["headName"] != "方案一" || anth["headSuffix"] != "p1" {
+		t.Fatalf("auto.anthropic = %v", anth)
+	}
+	if anth["groupName"] != "基础组" || anth["source"] != "base" {
+		t.Fatalf("auto.anthropic group = %v/%v", anth["groupName"], anth["source"])
+	}
+	candidates, _ := anth["candidates"].([]any)
+	if len(candidates) != 1 {
+		t.Fatalf("auto.anthropic candidates = %v", anth["candidates"])
+	}
+
+	// my-usage carries the same auto/plans blocks for the picker.
+	_, usageBody := e.do(t, http.MethodGet, "/api/my-usage?section=points", keyPoints, nil)
+	pref, _ := usageBody["preferredProfiles"].(map[string]any)
+	if pref["auto"] == nil {
+		t.Fatalf("my-usage preferredProfiles.auto missing: %v", pref)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"cc-team-go/internal/auth"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/db"
+	"cc-team-go/internal/state"
 	"cc-team-go/migrations"
 )
 
@@ -122,6 +123,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Now:       func() time.Time { return fixed },
 		StaticDir: staticDir,
+		State:     state.NewMemory("admin:"),
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)

@@ -22,6 +22,11 @@ type ProfileHint struct {
 	Name    string // profile name (config.profiles key)
 	Suffix  string // non-empty when the plan exposes a suffix path
 	InGroup bool   // reachable through the suffix-less group entry
+
+	// AllowDirectConnect is the plan's config flag (allowDirectConnect). When
+	// true, a points-billing member may be recommended this plan's /<suffix>
+	// entry even if the plan is a group member (matches the gateway guard).
+	AllowDirectConnect bool
 }
 
 // Hints describes which entry point a member should use for Claude Code.
@@ -48,7 +53,7 @@ const (
 	// noDirectEntryNote is the legacy hint shown when the member has plans but
 	// none of them offers a suffix-less entry and none is reachable through a
 	// group entry, i.e. there is no way to reach the gateway at all.
-	noDirectEntryNote = "你的方案都在方案组里，组内方案不允许带后缀直连（防止绕开 failover）。请联系管理员把你加进默认方案组。"
+	noDirectEntryNote = "你的方案都在方案组里，组内方案不允许带后缀直连（防止绕开 failover）。请联系管理员把你加进默认方案组，或让管理员对该方案开启「允许成员直连」（仅点数计费成员可用）。"
 
 	// noResponsesProfileNote mirrors the 404 text of /api/codex-setup/:vk.
 	noResponsesProfileNote = "无效的虚拟 Key 或该 Key 未分配到 Responses(Codex) 方案"
@@ -60,7 +65,13 @@ const (
 // accessible profile is in a group, BasePath="" and no note is returned (the
 // suffix-less group entry is a working entry point for that member), matching
 // the legacy generator rather than the summary in the port request.
-func AnthropicHints(cfg *config.Config, member auth.Member) Hints {
+//
+// pointsMember reports whether the member is billed through the points budget
+// (cfg.PointBudgets[key] with enabled=true). Points members may additionally be
+// sent to a group plan's /<suffix> direct entry when that plan has
+// allowDirectConnect; quota-pool members never qualify, mirroring the gateway
+// group-suffix guard.
+func AnthropicHints(cfg *config.Config, member auth.Member, pointsMember bool) Hints {
 	hints := Hints{Aliases: []string{}, Profiles: []ProfileHint{}}
 	if cfg == nil {
 		return hints
@@ -86,16 +97,20 @@ func AnthropicHints(cfg *config.Config, member auth.Member) Hints {
 			coveredByGroupEntry = true
 		}
 		hints.Profiles = append(hints.Profiles, ProfileHint{
-			Name:    p.Name,
-			Suffix:  strings.TrimSpace(p.Suffix),
-			InGroup: inGroup,
+			Name:               p.Name,
+			Suffix:             strings.TrimSpace(p.Suffix),
+			InGroup:            inGroup,
+			AllowDirectConnect: p.AllowDirectConnect,
 		})
 	}
 
 	if len(hints.Profiles) > 0 && !coveredByGroupEntry {
 		direct := ""
 		for _, ph := range hints.Profiles {
-			if ph.Suffix != "" && !ph.InGroup {
+			// Group plans are direct candidates only when the plan opts in and
+			// the member is on points billing (the same exemption the gateway
+			// applies to the group-suffix guard).
+			if ph.Suffix != "" && (!ph.InGroup || (ph.AllowDirectConnect && pointsMember)) {
 				direct = ph.Suffix
 				break
 			}

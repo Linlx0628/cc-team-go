@@ -202,6 +202,7 @@ func Boot(configPath string, opts Options) (*App, error) {
 			Notifier:    a.Notify,
 			Runtime:     a.Gateway,
 			Concurrency: a.Concur,
+			State:       st,
 		})
 		if err != nil {
 			sqlDB.Close()

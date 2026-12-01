@@ -20,6 +20,7 @@ import (
 	"cc-team-go/internal/db"
 	"cc-team-go/internal/notifier"
 	"cc-team-go/internal/review"
+	"cc-team-go/internal/state"
 	"cc-team-go/internal/store"
 )
 
@@ -62,6 +63,10 @@ type Options struct {
 	// Runtime exposes live per-profile state (in-flight requests, breaker).
 	// When nil the profile summaries report static zero values.
 	Runtime RuntimeStatus
+	// State is the shared cross-request KV store (same instance the gateway
+	// uses). It backs the operator rate-limit override endpoint; when nil that
+	// endpoint answers 503 and everything else keeps working.
+	State state.Store
 }
 
 // RuntimeStatus is the data-plane's live status surface consumed by the admin
@@ -88,6 +93,7 @@ type Server struct {
 	titles   *sessionTitles
 	blob     blob.Store
 	runtime  RuntimeStatus
+	st       state.Store
 }
 
 // New validates the options and builds the control-plane server.
@@ -113,6 +119,7 @@ func New(opts Options) (*Server, error) {
 		d:      opts.Dialect,
 		auth:   opts.Auth,
 		log:    logger,
+		st:     opts.State,
 	}
 	s.store = opts.Store
 	if s.store == nil {

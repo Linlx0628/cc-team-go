@@ -187,6 +187,21 @@ HALF_OPEN ─ 探测失败 → 冷却翻倍后继续 OPEN
 - `/v1/models` 探测同一口径：按组顺序找第一个该 Key 能用的方案出模型目录；组里有 Responses 方案但全组不可用 → 401「方案组里没有你可用的方案」，组里根本没有 Responses 方案才是 503
 - 后缀直连（`/方案后缀/...`）不宽：直连哪个方案就得有权用哪个方案
 
+### 点数成员后缀直连（allowDirectConnect）
+
+组内方案默认被「限制直连」守卫挡住：成员带 `/后缀/` 访问默认组/调度组成员时返回 403 `group_member_restricted`。方案级开关 `allowDirectConnect`（设置 → 方案配置 → 允许点数成员直连，默认关）为该守卫提供**仅点数计费成员**的豁免：
+
+```text
+直连放行 = 请求带后缀
+        且 成员正在使用点数预算（pointsMode=true）
+        且 目标方案 allowDirectConnect=true
+额度池成员即使方案勾选也仍 403；协议匹配、canUseProfile、
+点数准入（points_profile_not_allowed）与方案点数上限检查都不豁免。
+```
+
+- 典型用法：点数成员同时开 Claude Code 与 Codex，各自把 baseURL 配成 `/<方案后缀>/` 与 `/<方案后缀>/v1`，互不挤占组调度。
+- 端点仍受「支持点数计费」约束：取消该勾选的方案不能被点数成员直连；已达方案点数上限时直连请求返回 429 `points_profile_limit`。
+
 **虚拟 Key 绝不外漏**（三道闸，层层兜底）：
 
 1. 候选过滤把无权成员挡在列表外（上面第一条）

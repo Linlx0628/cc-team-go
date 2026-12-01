@@ -128,7 +128,7 @@ func anthropicMember(key string) auth.Member { return auth.Member{Key: key, Name
 func TestAnthropicHints_GroupEntryWinsOverSuffix(t *testing.T) {
 	// Alice reaches a non-group plan (cc-direct) AND the default-group plan, so
 	// the suffix-less group entry is the documented recommendation.
-	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyAlice))
+	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyAlice), false)
 	if hints.BasePath != "" {
 		t.Errorf("BasePath = %q, want the suffix-less group entry", hints.BasePath)
 	}
@@ -152,7 +152,7 @@ func TestAnthropicHints_AllPlansInGroups(t *testing.T) {
 	// Bob only reaches group plans (default group + schedule group), including a
 	// plan whose assignment he has disabled. The group entry covers him, so the
 	// legacy generator returns no note here (see AnthropicHints doc comment).
-	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyBob))
+	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyBob), false)
 	if hints.BasePath != "" || hints.Note != "" {
 		t.Errorf("BasePath/Note = %q/%q, want the plain group entry", hints.BasePath, hints.Note)
 	}
@@ -169,7 +169,7 @@ func TestAnthropicHints_AllPlansInGroups(t *testing.T) {
 
 func TestAnthropicHints_DirectSuffixEntry(t *testing.T) {
 	// Dave reaches only cc-direct, which is outside every group → "/d1".
-	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyDave))
+	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyDave), false)
 	if hints.BasePath != "/d1" {
 		t.Errorf("BasePath = %q, want /d1", hints.BasePath)
 	}
@@ -187,7 +187,7 @@ func TestAnthropicHints_DirectSuffixEntry(t *testing.T) {
 func TestAnthropicHints_NoteWhenNoEntryExists(t *testing.T) {
 	// Carol reaches only cc-nosuffix: no suffix to dial and no group entry can
 	// serve her, which is the only state that produces the legacy note.
-	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyCarol))
+	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyCarol), false)
 	if hints.BasePath != "" {
 		t.Errorf("BasePath = %q, want empty", hints.BasePath)
 	}
@@ -203,7 +203,7 @@ func TestAnthropicHints_NoteWhenNoEntryExists(t *testing.T) {
 }
 
 func TestAnthropicHints_SuperUserSeesEveryPlan(t *testing.T) {
-	hints := AnthropicHints(fixtureConfig(), auth.Member{Key: keySuper, Super: true})
+	hints := AnthropicHints(fixtureConfig(), auth.Member{Key: keySuper, Super: true}, false)
 	want := []string{"cc-direct", "cc-group", "cc-night", "cc-nosuffix", "cc-revoked"}
 	if !slices.Equal(profileNames(hints.Profiles), want) {
 		t.Errorf("Profiles = %v, want %v", profileNames(hints.Profiles), want)
@@ -230,7 +230,7 @@ func TestAnthropicHints_RejectedMembersGetNothing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			hints := AnthropicHints(fixtureConfig(), tc.member)
+			hints := AnthropicHints(fixtureConfig(), tc.member, false)
 			if len(hints.Profiles) != 0 || len(hints.Aliases) != 0 {
 				t.Fatalf("got profiles=%v aliases=%v, want none", hints.Profiles, hints.Aliases)
 			}
@@ -243,19 +243,19 @@ func TestAnthropicHints_RejectedMembersGetNothing(t *testing.T) {
 	// still rejected: the account check dominates.
 	cfg := fixtureConfig()
 	cfg.Users[keyAlice].Disabled = true
-	if hints := AnthropicHints(cfg, anthropicMember(keyAlice)); len(hints.Profiles) != 0 {
+	if hints := AnthropicHints(cfg, anthropicMember(keyAlice), false); len(hints.Profiles) != 0 {
 		t.Errorf("disabled account still got profiles: %v", hints.Profiles)
 	}
 	// Super users bypass profile assignment but not a disabled account.
 	cfg = fixtureConfig()
 	cfg.Users[keySuper].Disabled = true
-	if hints := AnthropicHints(cfg, auth.Member{Key: keySuper, Super: true, Disabled: true}); len(hints.Profiles) != 0 {
+	if hints := AnthropicHints(cfg, auth.Member{Key: keySuper, Super: true, Disabled: true}, false); len(hints.Profiles) != 0 {
 		t.Errorf("disabled super user still got profiles: %v", hints.Profiles)
 	}
 }
 
 func TestAnthropicHints_ScheduleGroupRequiresAnthropicProtocol(t *testing.T) {
-	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyDave))
+	hints := AnthropicHints(fixtureConfig(), anthropicMember(keyDave), false)
 	for _, hint := range hints.Profiles {
 		if hint.Name == "cc-direct" && hint.InGroup {
 			t.Errorf("a responses schedule group must not make an anthropic plan in-group")
@@ -264,7 +264,7 @@ func TestAnthropicHints_ScheduleGroupRequiresAnthropicProtocol(t *testing.T) {
 }
 
 func TestAnthropicHints_NilConfig(t *testing.T) {
-	hints := AnthropicHints(nil, anthropicMember(keyAlice))
+	hints := AnthropicHints(nil, anthropicMember(keyAlice), false)
 	if hints.BasePath != "" || hints.Note != "" || len(hints.Aliases) != 0 || len(hints.Profiles) != 0 {
 		t.Errorf("nil config should yield empty hints, got %+v", hints)
 	}
@@ -396,4 +396,42 @@ func profileNames(hints []ProfileHint) []string {
 		names = append(names, hint.Name)
 	}
 	return names
+}
+
+func TestAnthropicHints_PointsMemberFlagDoesNotOverrideGroupEntry(t *testing.T) {
+	cfg := fixtureConfig()
+	cfg.Profiles["cc-group"].AllowDirectConnect = true
+
+	// Bob is covered by the group entry; allowDirectConnect must not switch the
+	// recommendation away from the suffix-less entry.
+	hints := AnthropicHints(cfg, anthropicMember(keyBob), true)
+	if hints.BasePath != "" || hints.Note != "" {
+		t.Fatalf("BasePath/Note = %q/%q, want the plain group entry", hints.BasePath, hints.Note)
+	}
+	found := false
+	for _, ph := range hints.Profiles {
+		if ph.Name == "cc-group" {
+			found = true
+			if !ph.AllowDirectConnect {
+				t.Fatalf("cc-group hint AllowDirectConnect = false, want true")
+			}
+			if !ph.InGroup {
+				t.Fatalf("cc-group hint InGroup = false, want true")
+			}
+		}
+	}
+	if !found {
+		t.Fatal("cc-group hint missing")
+	}
+}
+
+func TestAnthropicHints_PointsMemberDirectSuffixStillWins(t *testing.T) {
+	cfg := fixtureConfig()
+	cfg.Profiles["cc-group"].AllowDirectConnect = true
+	// Dave can reach cc-direct (not in any group) and nothing group-covered,
+	// so the non-group suffix entry stays the recommendation.
+	hints := AnthropicHints(cfg, anthropicMember(keyDave), true)
+	if hints.BasePath != "/d1" {
+		t.Fatalf("BasePath = %q, want /d1", hints.BasePath)
+	}
 }

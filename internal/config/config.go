@@ -241,7 +241,12 @@ type Profile struct {
 	CacheReadQuotaRate float64 `yaml:"cacheReadQuotaRate" json:"cacheReadQuotaRate"`
 	QuotaPool          string  `yaml:"quotaPool" json:"quotaPool"`
 
-	PointsEligible      bool                 `yaml:"pointsEligible" json:"pointsEligible"`
+	PointsEligible bool `yaml:"pointsEligible" json:"pointsEligible"`
+	// AllowDirectConnect lets a points-billing member with an assigned real key
+	// reach this group plan through the /<suffix>/ direct entry (a shortcut that
+	// bypasses group scheduling/failover). It has no effect for quota-pool
+	// members: they always go through the group entry.
+	AllowDirectConnect  bool                 `yaml:"allowDirectConnect" json:"allowDirectConnect"`
 	PointPeakRate       float64              `yaml:"pointPeakRate" json:"pointPeakRate"`
 	PointOffPeakRate    float64              `yaml:"pointOffPeakRate" json:"pointOffPeakRate"`
 	PointsBillingFactor float64              `yaml:"pointsBillingFactor" json:"pointsBillingFactor"`

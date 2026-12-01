@@ -42,6 +42,7 @@ func (s *Server) registerDataRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/clear-errors", s.adminWrite(s.handleClearErrors))
 	mux.Handle("POST /api/sticky/clear", s.adminWrite(s.handleStickyClear))
 	mux.Handle("POST /api/rate-limit/clear", s.adminWrite(s.handleRateLimitClear))
+	mux.Handle("POST /api/rate-limit/override", s.adminWrite(s.handleRateLimitOverride))
 	mux.Handle("POST /api/circuit-breaker-reset", s.adminWrite(s.handleCircuitBreakerReset))
 	mux.Handle("POST /api/image-bridge/cache/clear", s.adminWrite(s.handleImageBridgeCacheClear))
 

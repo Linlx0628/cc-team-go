@@ -442,6 +442,9 @@ func (s *Server) handlePreferredProfileGet(w http.ResponseWriter, r *http.Reques
 		"allowSelfSelect": cfg.PointSettings.AllowSelfSelect,
 		"preferred":       preferred,
 		"plans":           s.preferredPlans(cfg, m),
+		// auto mirrors the legacy per-protocol "auto" row so the member picker
+		// can show the group the gateway would schedule right now.
+		"auto": preferredAuto(cfg, time.Now()),
 	})
 }
 

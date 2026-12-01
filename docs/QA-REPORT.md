@@ -75,7 +75,7 @@
 
 | ID | 问题 | 严重度 | 影响 | 位置/证据 | 建议 |
 | --- | --- | --- | --- | --- | --- |
-| G1 | 方案「限额到期时间」不可编辑 | P1（运维） | 上游 429 后无法按真实恢复时间手工覆盖，只能等兜底 120s/冷却 | 旧 `POST /api/rate-limit/override`；新 `ProfilesWorkspace.vue:533` 按钮 title 写明「后端待实现」 | 新增 `POST /api/rate-limit/override`，写 state + 运行态注入（单进程直接生效，多实例经 Redis） |
+| G1 | 方案「限额到期时间」不可编辑 | P1（运维） | 上游 429 后无法按真实恢复时间手工覆盖 | 旧 `POST /api/rate-limit/override` | **已修复（2026-12-01）**：新增 `POST /api/rate-limit/override`（北京时间解析/仅限限额中/共享 state + 审计），方案中心「设到期」弹窗接通 |
 | G2 | 评审「一键创建专用虚拟 Key」缺失 | P1（评审易用性） | 管理员需手工建成员/Key 再粘贴；旧版可生成 `jx-review-` 超级用户借用方案真实 Key | 旧 `server.mjs:8364`；新 `ReviewView.vue` 仅 `providerKey` 输入 | 复用旧逻辑：生成隐藏成员 + Key，写入评审配置并展示一次 |
 | G3 | 评审「清空评审数据」无入口 | P2 | 迁移/重置评审需手工删表；旧版有密码确认 + 工作区清理 + 备份 | 旧 `server.mjs:8428`；新 `internal/review/maintenance.go:317 ClearData()` 已实现但无路由/UI | 暴露 `POST /api/code-review/data-clear`，前端加危险操作卡片 |
 | G4 | 「清理会话粘滞/清理限流计数/重置熔断器」按钮空操作 | P1（运维误导） | UI 提示「立即失效」，实际 `cleared:0`；故障切换后无法手工清状态 | `internal/admin/wave4_ops.go` 三个 handler 恒返回 0；`DataView.vue` 按钮 | admin 与 gateway 共享 State/Runtime：清理 `sticky:*`、`rlstate:*`、breaker 冷却；拆进程时经 Redis 键批量删并回显数量 |
@@ -134,3 +134,18 @@
 ---
 
 > 本轮收尾提交：`docs: QA/运维/产品路线图 + SPA 打包修复 + gzip 文档同步`（见 `git log`）。
+## 2026-12-01 第二轮补做（用户反馈 m09899）
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| 看板筛选条对齐 + 宽屏自适应 | ✅ | `DashboardView.vue` 12 列 grid；1600/1440/1280/1200/900/768 实测无溢出，内容宽随视口拉伸（`/tmp/v-dash-1600.png`） |
+| 后台颜色层级（功能区/按钮/菜单/列表） | ✅ | 语义色 token + 区域色（teal/blue/amber/purple/cyan）+ 侧栏图标底/选中左条 + 徽章语义；设置/看板/成员页统一 |
+| 设置左栏固定，右栏独立滚动 | ✅ | `.settings-side { position:sticky; top:72px; max-height:calc(100vh-88px); overflow-y:auto }`，280px（<1280 240px） |
+| 设置「默认方案组」展开错乱 | ✅ | 折叠卡行改 `grid minmax(0,1fr) auto`，操作按钮 28px×3 横排；协议 tab 两行 2 列网格不被压缩（截图 `/tmp/v-settings-group.png`） |
+| 我的用量：点数用户「请求方案」选择 | ✅ | `PreferredSection.vue` 两协议表 + 默认自动 + 选择/已选/不可选 + POST `/api/my-preferred-profile`；仅 `selfSelect !== false` 显示 |
+| 我的用量：点数 vs 额度池页面差异 | ✅ | 点数模式显示点数账户、隐藏签到/加量；额度池模式显示额度/签到、隐藏点数卡与请求方案（用配额池 Key 实测 `hasPreferred=false/hasPoints=false/hasCheckin=true`） |
+| 点数成员后缀直连（方案级开关） | ✅ | `Profile.AllowDirectConnect` + 方案表单复选框 + preferredPlans `directConnect/inGroup/auto` + 网关守卫豁免（点数成员 200、额度池成员 403 实测）+ 配置脚本直连推荐 |
+| 后端负载均衡 | ✅ | 无 sticky：Redis 共享限流/并发/粘性/熔断；nginx `least_conn` 实测 60 成功/90 个 429（两实例 2×60 未放大），见 `docs/LB-TEST.md` |
+
+> 遗留：G2 评审一键创建专用 Key、G3 评审数据清空 UI/路由、G4 admin 进程内清理仍为空壳、G6 wiki 缺 ETag/304、G5 上游额度部分来源（按用户要求暂缓）。
+

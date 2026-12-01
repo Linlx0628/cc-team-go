@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"cc-team-go/internal/auth"
+	"cc-team-go/internal/config"
 	"cc-team-go/internal/setup"
 )
 
@@ -42,7 +43,7 @@ func (s *Server) handleSetupScript(kind setupKind, windows bool) http.HandlerFun
 		var script string
 		switch kind {
 		case setupClaude:
-			hints := setup.AnthropicHints(cfg, *member)
+			hints := setup.AnthropicHints(cfg, *member, pointsMemberForKey(cfg, member.Key))
 			if len(hints.Profiles) == 0 {
 				writeSetupReject(w, "无效的虚拟 Key 或该 Key 未分配到任意方案")
 				return
@@ -69,6 +70,17 @@ func (s *Server) handleSetupScript(kind setupKind, windows bool) http.HandlerFun
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write([]byte(script))
 	}
+}
+
+// pointsMemberForKey reports whether the member is billed through a points
+// budget (enabled). Mirrors policy.Engine.PointsMode so the setup hints use the
+// same "points billing" gate as the gateway's group-suffix exemption.
+func pointsMemberForKey(cfg *config.Config, key string) bool {
+	if cfg == nil || key == "" {
+		return false
+	}
+	budget := cfg.PointBudgets[key]
+	return budget != nil && budget.Enabled
 }
 
 func writeSetupReject(w http.ResponseWriter, reason string) {

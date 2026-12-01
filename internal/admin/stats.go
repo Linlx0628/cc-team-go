@@ -876,6 +876,7 @@ func (s *Server) profileSummaries(ctx context.Context, cfg *config.Config, now t
 			"upstream":                 sanitizeUpstream(p.Upstream),
 			"userCount":                len(p.Users),
 			"pointsEligible":           p.PointsEligible,
+			"allowDirectConnect":       p.AllowDirectConnect,
 			"pointTags":                p.PointTags,
 			"peakHours":                p.PeakHours,
 			"peakQuotaRate":            p.PeakQuotaRate,
@@ -931,20 +932,21 @@ func listProfilesData(cfg *config.Config) []map[string]any {
 			}
 		}
 		out = append(out, map[string]any{
-			"name":             profileName(p),
-			"suffix":           profileSuffix(p),
-			"protocol":         p.Protocol,
-			"isDefault":        p.IsDefault,
-			"billingType":      p.BillingType,
-			"upstream":         p.Upstream,
-			"userCount":        users,
-			"quotaPool":        p.QuotaPool,
-			"pointsEligible":   p.PointsEligible,
-			"allowedModels":    p.AllowedModels,
-			"peakHours":        p.PeakHours,
-			"peakQuotaRate":    p.PeakQuotaRate,
-			"offPeakQuotaRate": p.OffPeakQuotaRate,
-			"modelQuotaRates":  p.ModelQuotaRates,
+			"name":               profileName(p),
+			"suffix":             profileSuffix(p),
+			"protocol":           p.Protocol,
+			"isDefault":          p.IsDefault,
+			"billingType":        p.BillingType,
+			"upstream":           p.Upstream,
+			"userCount":          users,
+			"quotaPool":          p.QuotaPool,
+			"pointsEligible":     p.PointsEligible,
+			"allowDirectConnect": p.AllowDirectConnect,
+			"allowedModels":      p.AllowedModels,
+			"peakHours":          p.PeakHours,
+			"peakQuotaRate":      p.PeakQuotaRate,
+			"offPeakQuotaRate":   p.OffPeakQuotaRate,
+			"modelQuotaRates":    p.ModelQuotaRates,
 		})
 	}
 	return out
