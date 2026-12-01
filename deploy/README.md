@@ -53,6 +53,28 @@ docker compose -f docker-compose.external.yml ps
 - 该文件只启动 `cc-team` 一个容器，不会创建 postgres/redis/minio；
 - **单实例默认 `CC_STATE_DRIVER=memory`，不需要 Redis**；只有多副本/负载均衡才填 `CC_REDIS_URL` 并设 `CC_STATE_DRIVER=redis`，否则每个实例各算各的限流。
 
+### 数据库和本系统在同一台服务器、且数据库由 Docker（1Panel 等）管理
+
+不要用公网 IP 或 127.0.0.1 连，容器里 127.0.0.1 是容器自己，公网 IP 还会碰到回环/NAT 超时。让应用加入数据库容器所在的 Docker 网络，用**容器名 + 容器内端口**连接：
+
+```bash
+# 1) 查数据库容器名与网络（1Panel 一般是 1panel-network）
+docker inspect 1Panel-postgresql-gSpf   -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"
+"}}{{end}}'
+
+# 2) .env 追加（示例，换成实际容器名/库名）
+cat >> .env <<'EOF'
+DB_DOCKER_NETWORK=1panel-network
+CC_DB_DSN=postgres://pro:密码@1Panel-postgresql-gSpf:5432/cc-team-pro?sslmode=disable
+CC_STATE_DRIVER=memory
+EOF
+
+# 3) 用 external + same-host-db 两个 compose 叠加
+docker compose -f docker-compose.external.yml   -f docker-compose.same-host-db.yml up -d --build
+```
+
+要点：DSN 里的主机是**数据库容器名**，端口是容器内 `5432`，不是宿主机映射的 `9234`。
+
 ### 外部数据库连不上（timeout / connection refused）
 
 容器日志出现 `dial error: timeout` 时，先区分是 **宿主机** 还是 **容器内部** 连不上：

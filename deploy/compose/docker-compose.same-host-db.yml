@@ -1,0 +1,27 @@
+# 与「同一台服务器上的 Docker 数据库」共用网络（1Panel 等）。
+#
+# 适用：PostgreSQL 容器由 1Panel/其他 compose 管理，只发布了 127.0.0.1:9234，
+# 应用容器用 127.0.0.1 或公网 IP 都连不上。
+#
+# 用法：
+#   1) 找到数据库容器所在 Docker 网络：
+#      docker inspect 1Panel-postgresql-gSpf \
+#        -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{"\n"}}{{end}}'
+#   2) .env 里写：
+#      DB_DOCKER_NETWORK=1panel-network
+#      CC_DB_DSN=postgres://pro:密码@1Panel-postgresql-gSpf:5432/cc-team-pro?sslmode=disable
+#   3) 启动：
+#      docker compose -f docker-compose.external.yml \
+#        -f docker-compose.same-host-db.yml up -d --build
+#
+# 说明：DSN 的主机名用容器名（不是 127.0.0.1），端口用容器内 5432（不是宿主 9234）。
+services:
+  cc-team:
+    networks:
+      - default
+      - dbnet
+
+networks:
+  dbnet:
+    external: true
+    name: ${DB_DOCKER_NETWORK:?请设置 DB_DOCKER_NETWORK，例如 1panel-network}
