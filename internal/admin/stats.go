@@ -753,7 +753,6 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 				}
 			}
 		}
-		anyQuota := false
 		for _, p := range sortedProfiles(cfg) {
 			name, _ := resolvePool(cfg, p)
 			if name != poolName {
@@ -780,10 +779,6 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 					used = 0
 				}
 				limit += bonus
-				if used < limit {
-					anyQuota = true
-				}
-				anyQuota = true
 				mk := maskUserKey(key)
 				if matrix[mk] == nil {
 					matrix[mk] = map[string]statsQuotaCell{}
@@ -809,9 +804,6 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 					PoolProfiles: len(members),
 				}
 			}
-		}
-		if !anyQuota {
-			continue
 		}
 		pools = append(pools, map[string]any{
 			"key":         poolName,
