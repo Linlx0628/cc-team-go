@@ -729,7 +729,7 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 	sort.Strings(poolNames)
 	for _, poolName := range poolNames {
 		pool := cfg.QuotaPools[poolName]
-		if pool == nil || poolLimit(pool) <= 0 {
+		if pool == nil {
 			continue
 		}
 		members := poolSuffixes(cfg, poolName)
@@ -783,6 +783,7 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 				if used < limit {
 					anyQuota = true
 				}
+				anyQuota = true
 				mk := maskUserKey(key)
 				if matrix[mk] == nil {
 					matrix[mk] = map[string]statsQuotaCell{}
