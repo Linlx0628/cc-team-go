@@ -138,6 +138,13 @@ func extractJSONUsage(body []byte) (string, usageCounts) {
 
 // recordUsage freezes the accounting values at completion time and hands the
 // event to the recorder. Point-derived fields are only filled in points mode.
+func requestDurationMs(start, end time.Time) int64 {
+	if start.IsZero() || end.Before(start) {
+		return 0
+	}
+	return end.Sub(start).Milliseconds()
+}
+
 func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCounts) {
 	rec := g.deps.Recorder
 	if rec == nil || cand.Profile == nil {
@@ -192,6 +199,7 @@ func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCoun
 		BillableInputTokens: res.BillableInput,
 		WeightedTokens:      res.Weighted,
 		PointsMode:          sel.PointsMode(rc.UserKey),
+		DurationMs:          requestDurationMs(rc.Start, now),
 	}
 	if ev.Session == "" {
 		ev.Session = "nosession"

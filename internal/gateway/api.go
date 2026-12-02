@@ -58,6 +58,7 @@ type UsageEvent struct {
 	BillingWeightedTokens int64
 	PointRate             float64
 	PointsMode            bool
+	DurationMs            int64
 }
 
 // Candidate is one eligible upstream profile for the current request.

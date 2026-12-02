@@ -57,6 +57,7 @@ func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) e
 			BillingWeightedTokens: ev.BillingWeightedTokens,
 			PointRate:             ev.PointRate,
 			TurnKind:              ev.TurnKind,
+			DurationMs:            ev.DurationMs,
 		}
 		r.st.RecordPointAsync(ctx, rec)
 	}

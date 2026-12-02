@@ -52,6 +52,8 @@ type PointRecord struct {
 	PointRate float64
 	// TurnKind is the classified turn type ("" when unknown).
 	TurnKind string
+	// DurationMs is the end-to-end gateway request latency in milliseconds.
+	DurationMs int64
 }
 
 func preparePoints(records []PointRecord, now time.Time) []PointRecord {
@@ -148,7 +150,7 @@ func (s *Store) writePoints(ctx context.Context, tx *sql.Tx, records []PointReco
 		raw = append(raw, []any{
 			r.UserKey, r.Day, r.At.UnixMilli(), r.Profile, r.Model, r.Protocol, r.Client,
 			r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheCreationTokens,
-			r.WeightedTokens, r.BillingWeightedTokens, r.PointRate, r.TurnKind,
+			r.WeightedTokens, r.BillingWeightedTokens, r.PointRate, r.TurnKind, r.DurationMs,
 		})
 	}
 	pointRequests := upsertTable{
@@ -156,7 +158,7 @@ func (s *Store) writePoints(ctx context.Context, tx *sql.Tx, records []PointReco
 		cols: []string{
 			"user_key", "day", "created_at", "profile", "model", "protocol", "client",
 			"input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
-			"weighted_tokens", "billing_weighted_tokens", "point_rate", "turn_kind",
+			"weighted_tokens", "billing_weighted_tokens", "point_rate", "turn_kind", "duration_ms",
 		},
 	}
 	if err := s.execInsert(ctx, tx, pointRequests, raw); err != nil {

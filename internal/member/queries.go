@@ -37,6 +37,7 @@ type pointRequestRow struct {
 	BillingWeightedTokens int64   `json:"billingWeightedTokens"`
 	PointRate             float64 `json:"pointRate"`
 	Points                float64 `json:"points"`
+	DurationMs            int64   `json:"durationMs"`
 }
 
 func (s *Server) pointRequestFilters(userKey string, profiles []string, start, end string, beforeID int64) (string, []any) {
@@ -69,7 +70,7 @@ func (s *Server) listPointRequests(ctx context.Context, userKey string, profiles
 	where, args := s.pointRequestFilters(userKey, profiles, start, end, beforeID)
 	q := `SELECT id, day, created_at, profile, COALESCE(model,''), COALESCE(protocol,''), COALESCE(client,''),
 		COALESCE(turn_kind,''), input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-		weighted_tokens, billing_weighted_tokens, point_rate
+		weighted_tokens, billing_weighted_tokens, point_rate, duration_ms
 		FROM point_requests WHERE ` + where + ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := s.st.DB.QueryContext(ctx, s.rebind(q), args...)
@@ -83,7 +84,7 @@ func (s *Server) listPointRequests(ctx context.Context, userKey string, profiles
 		var created int64
 		if err := rows.Scan(&r.ID, &r.Day, &created, &r.Profile, &r.Model, &r.Protocol, &r.Client,
 			&r.TurnKind, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens,
-			&r.WeightedTokens, &r.BillingWeightedTokens, &r.PointRate); err != nil {
+			&r.WeightedTokens, &r.BillingWeightedTokens, &r.PointRate, &r.DurationMs); err != nil {
 			return nil, err
 		}
 		r.At = isoMillis(time.UnixMilli(created))
