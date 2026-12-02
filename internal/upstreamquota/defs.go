@@ -156,10 +156,11 @@ var providerDefs = []*def{
 		Run:        runAliyunTokenPlan,
 	},
 	{
-		ID: "stepfun-plan", Name: "阶跃星辰 Step Plan", Group: groupPlan, Credential: "none",
+		ID: "stepfun-plan", Name: "阶跃星辰 Step Plan", Group: groupPlan, Credential: "apiKey",
 		DefaultKeySource: "inline", DefaultEnabled: true, Experimental: true, Bucket: bucketPlan,
 		ConsoleURL: "https://platform.stepfun.com/plan",
-		// TODO(upstreamquota): 控制台令牌型适配器。
+		Note:       "读控制台 5 小时 / 每周窗口或 Credit 池；API Key 栏要填浏览器 Cookie 里的 Oasis-Token（不是 sk- 接口 Key）。",
+		Run:        runStepFunPlan,
 	},
 	{
 		ID: "aliyun-bailian-plan", Name: "阿里云百炼 Coding Plan", Group: groupPlan, Credential: "accessKey", AKOptional: true,
@@ -209,11 +210,12 @@ var providerDefs = []*def{
 		Run:        runSiliconFlow,
 	},
 	{
-		ID: "xiaomimimo", Name: "小米 MiMo 开放平台", Group: groupBalance, Credential: "none",
-		MatchHosts: []string{"platform.xiaomimimo.com"}, DefaultEnabled: true,
+		ID: "xiaomimimo", Name: "小米 MiMo 开放平台", Group: groupBalance, Credential: "apiKey",
+		MatchHosts: []string{"api.xiaomimimo.com"}, DefaultEnabled: true,
 		DefaultKeySource: "inline", Experimental: true, Bucket: bucketBalance,
 		ConsoleURL: "https://platform.xiaomimimo.com/console/balance",
-		// TODO(upstreamquota): 读控制台 /api/v1/balance（Cookie 四段）。
+		Note:       "GET /v1/platform/balance，普通 API Key（sk-…）；tp- 是 Token Plan 专属 Key，查不了余额。",
+		Run:        runXiaomiMiMoBalance,
 	},
 	{
 		ID: "xiaomimimo-plan", Name: "小米 MiMo Token Plan", Group: groupPlan, Credential: "apiKey",

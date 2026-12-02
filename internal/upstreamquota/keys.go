@@ -52,6 +52,11 @@ func (s *Service) resolveCredential(d *def, pc *config.UpstreamProvider, env *qu
 		ks := effectiveKeySource(d, pc)
 		key, source, err := resolveAPIKey(d, pc, env.cfg, ks)
 		if err != nil {
+			// 阶跃星辰控制台令牌型：Node 版把 Oasis-Token 存在 extra.consoleToken，
+			// 迁移过来的配置没有 APIKey，这里允许只带控制台令牌进入 Run。
+			if d.ID == "stepfun-plan" && strings.TrimSpace(extra["consoleToken"]) != "" {
+				return &credential{Kind: "apiKey", Source: "控制台令牌", BaseURL: baseURL, Extra: extra}, nil
+			}
 			return nil, err
 		}
 		return &credential{Kind: "apiKey", Key: key, Source: source, BaseURL: baseURL, Extra: extra}, nil

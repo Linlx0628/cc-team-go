@@ -405,6 +405,18 @@ func runAliyunTokenPlan(ctx context.Context, s *Service, d *def, pc *config.Upst
 		return queryResult{}, runErr(err, cred)
 	}
 	res, err := callBailianConsole(ctx, s, bailianAPIPersonalUse, nil, token, region, site, env.timeoutMS)
+	if err != nil && strings.Contains(err.Error(), "NotLogined") && cred.Key != "" && cred.Secret != "" {
+		// 与 Coding Plan / Node 版一致：控制台令牌被吊销时清缓存，用 AK/SK 换一条新的重试一次。
+		forgetBailianToken()
+		if fresh, merr := mintBailianConsoleToken(ctx, s, cred.Key, cred.Secret, region, env.timeoutMS); merr == nil {
+			rememberBailianToken(fresh, time.Now())
+			token = fresh
+			res, err = callBailianConsole(ctx, s, bailianAPIPersonalUse, nil, token, region, site, env.timeoutMS)
+			if err == nil {
+				warnings = append(warnings, "控制台令牌已失效，已用 AccessKey 自动换取新令牌。")
+			}
+		}
+	}
 	if err != nil {
 		return queryResult{}, runErr(err, cred)
 	}
