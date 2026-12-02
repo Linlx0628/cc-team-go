@@ -229,3 +229,30 @@ func max64(a, b int64) int64 {
 	}
 	return b
 }
+
+// PeakOffPeak returns the configured point-rate pair for a model. Model-specific
+// entries use their own peak/off-peak values; unset values fall back to the
+// profile defaults, mirroring Rate's resolution order.
+func PeakOffPeak(p *config.Profile, model string) (peak, off float64) {
+	if mr, ok := lookupPointModelRate(p.PointModelRates, model); ok {
+		peak, off = 1, 1
+		if mr.Peak > 0 {
+			peak = mr.Peak
+		}
+		if mr.OffPeak > 0 {
+			off = mr.OffPeak
+		}
+		return clampRate(peak), clampRate(off)
+	}
+	if p.PointPeakRate > 0 {
+		peak = p.PointPeakRate
+	} else {
+		peak = 1
+	}
+	if p.PointOffPeakRate > 0 {
+		off = p.PointOffPeakRate
+	} else {
+		off = 1
+	}
+	return clampRate(peak), clampRate(off)
+}

@@ -550,14 +550,17 @@ func (s *Server) ratesPayload(cfg *config.Config, profiles []*config.Profile) []
 		for _, model := range names {
 			qr, qpeak := quota.Rate(p, model, now, nil)
 			pr, ppeak := points.Rate(p, model, now, nil)
+			pointPeak, pointOffPeak := points.PeakOffPeak(p, model)
 			rows = append(rows, map[string]any{
-				"model":         model,
-				"quotaRate":     qr,
-				"quotaPeak":     qpeak,
-				"pointRate":     pr,
-				"pointPeak":     ppeak,
-				"contextWindow": p.ModelContextWindows[model],
-				"multimodal":    p.ModelMultimodal[model],
+				"model":            model,
+				"quotaRate":        qr,
+				"quotaPeak":        qpeak,
+				"pointRate":        pr,
+				"pointPeak":        ppeak,
+				"pointPeakRate":    pointPeak,
+				"pointOffPeakRate": pointOffPeak,
+				"contextWindow":    p.ModelContextWindows[model],
+				"multimodal":       p.ModelMultimodal[model],
 			})
 		}
 		out = append(out, map[string]any{

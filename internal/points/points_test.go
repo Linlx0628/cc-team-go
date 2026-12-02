@@ -99,3 +99,23 @@ func TestPeriodBounds(t *testing.T) {
 		t.Fatalf("month = %v %v", start, end)
 	}
 }
+
+func TestPeakOffPeak(t *testing.T) {
+	p := &config.Profile{
+		PointPeakRate:    1,
+		PointOffPeakRate: 0.5,
+		PointModelRates: map[string]config.ModelRate{
+			"glm-5.3": {Peak: 1.2, OffPeak: 0.3},
+			"free":    {},
+		},
+	}
+	if peak, off := PeakOffPeak(p, "glm-5.3"); peak != 1.2 || off != 0.3 {
+		t.Fatalf("model override = %v/%v", peak, off)
+	}
+	if peak, off := PeakOffPeak(p, "other"); peak != 1 || off != 0.5 {
+		t.Fatalf("profile default = %v/%v", peak, off)
+	}
+	if peak, off := PeakOffPeak(p, "free"); peak != 1 || off != 1 {
+		t.Fatalf("explicit zero override = %v/%v", peak, off)
+	}
+}
