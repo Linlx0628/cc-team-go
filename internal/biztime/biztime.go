@@ -13,8 +13,8 @@ var Location = time.FixedZone("CST", 8*3600)
 
 const (
 	DateLayout = "2006-01-02"
-	// HalfHourMinutes is the bucket width used by hourly charts.
-	HalfHourMinutes = 30
+	// QuarterHourMinutes is the bucket width used by hourly charts.
+	QuarterHourMinutes = 15
 )
 
 // Now returns the current time in Beijing.
@@ -94,8 +94,8 @@ func ParseHHMM(s string) (int, bool) {
 	return hh*60 + mm, true
 }
 
-// HalfHourSlot returns the 0..47 half-hour slot of the Beijing day.
-func HalfHourSlot(t time.Time) int { return MinutesOfDay(t) / HalfHourMinutes }
+// QuarterHourSlot returns the 0..95 quarter-hour slot of the Beijing day.
+func QuarterHourSlot(t time.Time) int { return MinutesOfDay(t) / QuarterHourMinutes }
 
 // ISOWeekday returns 1=Monday..7=Sunday.
 func ISOWeekday(t time.Time) int {

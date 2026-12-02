@@ -174,7 +174,7 @@ func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCoun
 	}
 	res := quota.Compute(usage, sel.QuotaRate(p, model, now), sel.CacheReadQuotaRate(p))
 
-	slot := biztime.HalfHourSlot(now)
+	slot := biztime.QuarterHourSlot(now)
 	ev := UsageEvent{
 		Profile:   p.Name,
 		Suffix:    cand.Suffix,
@@ -187,7 +187,7 @@ func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCoun
 		Session:   rc.Session,
 		TurnKind:  rc.TurnKind,
 		Date:      biztime.Date(now),
-		Hour:      fmt.Sprintf("%02d:%02d", slot/2, (slot%2)*30),
+		Hour:      fmt.Sprintf("%02d:%02d", slot/4, (slot%4)*15),
 		CreatedAt: now,
 		// Align storage with the old Node accounting: input_tokens is fresh
 		// input only (responses cache reads are split into CacheReadTokens).

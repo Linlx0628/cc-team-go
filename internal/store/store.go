@@ -14,7 +14,7 @@
 //     in one transaction; batching is driven by a channel + goroutine
 //     (500ms / 200 events, whichever comes first).
 //   - Time: dates are Beijing calendar dates ("2006-01-02"); hour slots are
-//     "HH:00"/"HH:30"; event timestamps are RFC3339 UTC with milliseconds,
+//     "HH:00"/"HH:15"/"HH:30"/"HH:45"; event timestamps are RFC3339 UTC with milliseconds,
 //     matching the JavaScript toISOString() strings stored by the old server.
 //   - Accounting transaction: one logical event appends to users + eight
 //     usage_* tables (and optionally the point_* tables), in one transaction.
@@ -129,13 +129,10 @@ func beijingDate(t time.Time) string {
 	return t.In(cst).Format("2006-01-02")
 }
 
-// beijingHourSlot formats a timestamp as the 30-minute slot "HH:00"/"HH:30".
+// beijingHourSlot formats a timestamp as the 15-minute slot "HH:00"/"HH:15"/"HH:30"/"HH:45".
 func beijingHourSlot(t time.Time) string {
 	lt := t.In(cst)
-	if lt.Minute() >= 30 {
-		return fmt.Sprintf("%02d:30", lt.Hour())
-	}
-	return fmt.Sprintf("%02d:00", lt.Hour())
+	return fmt.Sprintf("%02d:%02d", lt.Hour(), (lt.Minute()/15)*15)
 }
 
 // isoMillis formats a timestamp like JavaScript's Date.toISOString(): always

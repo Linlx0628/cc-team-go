@@ -44,7 +44,7 @@ type UsageEvent struct {
 	Session   string
 	TurnKind  string
 	Date      string // Beijing business day, 2006-01-02
-	Hour      string // Beijing half-hour slot, "14:00" / "14:30"
+	Hour      string // Beijing quarter-hour slot, "14:00" / "14:15"
 	CreatedAt time.Time
 
 	InputTokens         int64

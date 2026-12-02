@@ -21,7 +21,7 @@ type UsageEvent struct {
 
 	// Date is the Beijing calendar date; empty derives it from At.
 	Date string
-	// Hour is the 30-minute slot ("14:00"/"14:30"); empty derives it from At.
+	// Hour is the 15-minute slot ("14:00"/"14:15"); empty derives it from At.
 	Hour    string
 	Model   string
 	Client  string

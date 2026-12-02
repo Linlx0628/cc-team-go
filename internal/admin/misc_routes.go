@@ -8,7 +8,7 @@ package admin
 // 内存里折叠（lib/sessions.mjs、lib/leaderboard.mjs、lib/concurrency.mjs），
 // 迁移到 Go 后直接读聚合表：
 //   · usage_session            —— 会话维度（保留 90 天）
-//   · usage_daily_hourly       —— 半小时粒度（保留 7 天）
+//   · usage_daily_hourly       —— 15 分钟粒度（保留 7 天）
 //   · usage_daily_model        —— 按模型（保留 400 天）
 //   · usage_daily             —— 按方案 / 按人（永久）
 //   · concurrency_minute       —— 并发分钟桶（保留 30 天，minute 为 epoch 毫秒）
@@ -353,7 +353,7 @@ func (s *Server) handleUserHours(w http.ResponseWriter, r *http.Request) {
 		baseBinds = append(baseBinds, profileBinds...)
 	}
 
-	// 半小时粒度：hours 是 map 供明细弹层直接按小时取用，rows 是同一份数据的数组。
+	// 15 分钟粒度：hours 是 map 供明细弹层直接按小时取用，rows 是同一份数据的数组。
 	hours := map[string]any{}
 	hrows, err := miscQuery(ctx, s, `SELECT hour, COALESCE(SUM(requests),0), COALESCE(SUM(input_tokens),0),
 		COALESCE(SUM(output_tokens),0), COALESCE(SUM(cache_creation),0), COALESCE(SUM(cache_read),0)
