@@ -41,7 +41,7 @@
 | 余额 | Sub2API（**可加多个站点**） | 钱包/订阅剩余额度；或 5 小时 / 1 天 / 7 天三个 Key 级窗口 | 站点发的 API Key（**必须选方案**，地址与密钥都由方案带出） | 站点自带 `GET /v1/usage`（开源网关） |
 | 余额 | NewAPI（**可加多个站点**） | 剩余额度（`quota ÷ quota_per_unit`）、累计请求 | 控制台生成的**系统访问令牌** + 数字用户 ID | 站点管理面 `GET /api/user/self`（开源网关，one-api 衍生） |
 | 余额 | 硅基流动 SiliconFlow | **可用余额**（现金 + 代金券合计）+ 每张代金券的剩余 / 面额 / 有效期（CNY） | 控制台会话令牌（`__SF_auth.session-token`）+ 账号 ID（`x-subject-id`） | 控制台 walletd 接口（`/api/v1/subject/profile` + `/api/v1/subject/wallets?stage=3`，私有 experimental）。官方 `GET /v1/user/info` **已于 2026 年初下线**（410 + code 20092），见下节 |
-| 余额 | 小米 MiMo 开放平台 | 账户余额（现金 + 赠送，CNY） | 控制台 Cookie 整段（`userId` + 三段 `api-platform_*`） | 控制台内部接口 `GET /api/v1/balance`（私有 experimental，见[下节](#小米-mimo-开放平台官方没有余额接口直接读控制台的)） |
+| 余额 | 小米 MiMo 开放平台 | 账户余额（现金 + 赠送，CNY） | 普通 API Key（`sk-…`） | 官方 `GET /v1/platform/balance`（2026-11 文档化） |
 | Plan | 小米 MiMo Token Plan | 套餐积分余量（total/used/remaining）、套餐名、到期时间 | Token Plan 控制台发的专属 Key（`tp-…`；`sk-` 查不了套餐） | 官方 `GET /v1/platform/token_plan`（Bearer `tp-` Key；默认 `https://token-plan-cn.xiaomimimo.com`，可在接入点覆盖改域名） |
 | Plan | 腾讯云 TokenHub Coding Plan | 5 小时 / 每周 / 每订阅月用量 | — | 官方只在控制台展示，无 API |
 | Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」共用同一份；「一键获取令牌」或 AK/SK 自动换取） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
@@ -331,7 +331,7 @@ cookie: Oasis-Token=<令牌>; Oasis-Webid=<device_id>
 
 1. 浏览器登录 [platform.stepfun.com](https://platform.stepfun.com) → `F12` → **Application → Cookies → `https://platform.stepfun.com`**；
 2. 找到 **`Oasis-Token`**，复制它的值（形如 `eyJhbGci…...eyJhbGci…`，中间是 `...`，**整段复制**，不要只复制前半段）；
-3. 设置页 → 上游额度 → **阶跃星辰 Step Plan** → 「控制台令牌（Oasis-Token）」粘进去 → 顶部「保存全部」→ 点卡片上的刷新。
+3. 设置页 → 上游额度 → **阶跃星辰 Step Plan** → 把 Oasis-Token 粘到「API Key」栏（旧配置也可放在「高级 → extra」的 `consoleToken`）→ 顶部「保存全部」→ 点卡片上的刷新。
 
 两种计费模型（2026-06-18 升级后并存）都会自动识别，**按响应载荷的形状判断**，不只看 `plan_family`：
 
@@ -406,48 +406,32 @@ header: x-subject-id: <账号 ID>        # 缺了服务端回 400 validate error
 - **接口**：`GET /v1/platform/token_plan`（默认 Base URL `https://token-plan-cn.xiaomimimo.com`，可在卡片的「接入点覆盖」改）。返回 `quota.total_credits / used_credits / remaining_credits` 与 `period.start_at / end_at`（UTC），面板显示套餐积分、套餐名与到期时间。
 - **保存兼容**：`upstreamQuota.providers` 中出现未移植/已下线的旧平台 id 时，保存**不再报「未知的上游额度平台」**；未知 id 会保留在配置里，快照跳过它，不影响其他平台保存。
 
-### 小米 MiMo 开放平台：官方没有余额接口，直接读控制台的
+### 小米 MiMo 开放平台：官方余额接口（`GET /v1/platform/balance`）
 
-小米 MiMo 开放平台（platform.xiaomimimo.com）没有公开的余额 API，API Key 侧也没有；控制台「余额」页（`/console/balance`）自己调的是一个内部接口，面板就直接调它：
+小米 MiMo 开放平台（platform.xiaomimimo.com）的余额走官方财务接口，不再读控制台 Cookie：
 
 ```text
-GET https://platform.xiaomimimo.com/api/v1/balance
-cookie: userId=<数字账号ID>; api-platform_serviceToken=…; api-platform_slh=…; api-platform_ph=…
-其它请求头: referer: https://platform.xiaomimimo.com/console/balance · x-timezone: Asia/Shanghai
+GET https://api.xiaomimimo.com/v1/platform/balance
+authorization: Bearer <普通 API Key，sk-…>
+accept: application/json
 ```
 
-成功返回（HTTP 200）长这样：
-
-```json
-{"code":0,"message":"","data":{
-  "balance":"29.97","giftBalance":"29.97","cashBalance":"0.00","frozenBalance":"0.00",
-  "overdraftLimit":"0.00","remainingOverdraftLimit":"0.00","currency":"CNY","newUserGiftReceived":true}}
-```
-
-**卡片怎么读**：
+成功返回 `balance_infos[]`，每项包含 `total_available`、`cash_balance`、`gift_balance`、`credit_available`、`frozen_balance`、`currency`。面板取第一条：
 
 | 卡片上看到 | 来自 | 例 |
 |---|---|---|
-| **账户余额**（大号金额） | `data.balance`（上游直接给合计，不用自己加） | `¥29.97` |
-| 说明行 | 现金 `cashBalance` · 赠送 `giftBalance`，另有数时再追加「冻结 `frozenBalance`」「可透支额度剩 `remainingOverdraftLimit`」 | 「现金 ¥0.00 · 赠送 ¥29.97」 |
+| **总可用余额**（大号金额） | `total_available` | `¥29.97` |
+| 说明行 | 现金 `cash_balance` · 赠送 `gift_balance`，有授信/冻结时再追加 | 「现金 ¥0.00 · 赠送 ¥29.97」 |
 
-金额都是**十进制字符串、单位就是元**（不需要像腾讯云那样除以 100）；口径上 `balance = cashBalance + giftBalance`（实测 29.97 = 0 + 29.97）。正常账号 `overdraftLimit` / `frozenBalance` 都是 0，说明行里就不出现。
+**怎么拿凭据**：
 
-**怎么拿凭据**（浏览器里一次，30 秒）：
+1. 登录 [platform.xiaomimimo.com](https://platform.xiaomimimo.com/console/balance) → API Key 管理；
+2. 复制普通 API Key（`sk-…`），填到设置页 → 上游额度 → **小米 MiMo 开放平台** → 「API Key」；
+3. 顶部「保存全部」→ 点卡片刷新。
 
-1. 登录 [platform.xiaomimimo.com](https://platform.xiaomimimo.com/console/balance) → `F12` → **Network** → 随便点一个请求；
-2. 在请求头里找到 **`Cookie:` 那一整行**，整段复制（不要只挑其中一段）；
-3. 设置页 → 上游额度 → **小米 MiMo 开放平台** → 「控制台 Cookie」格整段粘进去 → 顶部「保存全部」→ 点卡片上的刷新。
+⚠️ `tp-…` 是 **Token Plan 专属 Key**，只能查「小米 MiMo Token Plan」套餐余量，查余额会被本地直接拦截并提示，不会拿它去打上游换一个 401。
 
-面板发送时只挑出其中**四段必需项**（`userId` + `api-platform_serviceToken` + `api-platform_slh` + `api-platform_ph`），其余段（`xiaomichatbot_*` 之类）**不会转发**。四段**缺一不可**：实测只带三段 `api-platform_*` 而没有 `userId`，服务端回 `HTTP 401` + 一个跳小米账号登录页的 `loginUrl`。粘的 Cookie 缺哪段，面板会在**本地**直接提示「Cookie 里缺 …（四段实测缺一不可）」，不会拿不完整的 Cookie 去打上游、再让你看一个误导性的 401。
-
-⚠️ **会话会过期**：这份 Cookie 就是控制台登录态，过期后接口回 `HTTP 401` + `loginUrl`，卡片提示「控制台登录态已失效或 Cookie 不全：重新登录控制台，整段复制 Cookie 请求头」——重新登录、再粘一份新的即可。
-
-⚠️ 登录态 Cookie **权限比 API Key 大**（等于你浏览器里的账号会话），只填在本机设置页里，别分享给别人；和其它凭据一样以**明文**存在 `config.yaml` 的 `upstreamQuota` 里。
-
-⚠️ 这是**控制台内部接口**（逆向所得，官方随时可能改），所以归为 experimental；接口一变就把这个平台的开关关掉。另外实测它的响应**可能带短期缓存**（同一份凭据偶尔会短暂拿到上一个成功响应），刚充值 / 扣款后数字没变的话等几分钟再刷新。
-
-目前只接了**余额**；MiMo 的套餐（TokenPlan）官方同样没有接口，暂无对接计划。
+⚠️ 旧版 Node 配置里如果只有 `extra.consoleCookie`（控制台 Cookie），升级后请改填普通 API Key；旧的 Cookie 字段不再使用。
 
 ## 数字示例：平台差异导致的显示差异
 
@@ -492,8 +476,8 @@ cookie: userId=<数字账号ID>; api-platform_serviceToken=…; api-platform_slh
 | 硅基流动提示「未配置「控制台会话令牌」/「账号 ID」」 | 两格都要填：Cookie 里的 `__SF_auth.session-token` + 请求头 `x-subject-id`（见上节「怎么拿凭据」） |
 | 硅基流动 `HTTP 401` / 「控制台令牌可能已过期」 | 控制台会话过期了：重新登录控制台，复制一份新的 `__SF_auth.session-token` 粘回去 |
 | 硅基流动 `HTTP 400` + `invalid parameter: SubjectId` | `x-subject-id` 填错或没填（不是用户名，是控制台请求头里那串短 ID） |
-| 小米 MiMo 提示「未配置「控制台 Cookie」」或「Cookie 里缺 …（四段实测缺一不可）」 | 粘的不是整段：重新按上节「怎么拿凭据」整段复制 Cookie 请求头（必须含 `userId` + 三段 `api-platform_*`），面板只校验这四段、发送时也只转发这四段 |
-| 小米 MiMo `HTTP 401`（+ `loginUrl` 跳小米账号登录页） | 控制台登录态过期：重新登录 platform.xiaomimimo.com，整段复制一份新的 Cookie 粘回去 |
+| 小米 MiMo 提示「未配置凭据」或「未配置 API Key」 | 余额卡需要普通 API Key（`sk-…`）：去 MiMo 控制台 API Key 管理生成/复制，不要填 `tp-`，也不要再填旧的控制台 Cookie |
+| 小米 MiMo `HTTP 401` | Key 无效或没有财务权限：确认是普通 `sk-…` Key；`tp-` 是套餐专属 Key，查不了余额 |
 | Sub2API 报 `HTTP 404` / `HTTP 401` | 站点地址或 Key 不对：确认「方案」选的是这个中转站，或直接在「接入点覆盖」里填站点根地址（**不要带 `/v1`**） |
 | NewAPI 报 `无权进行此操作，未登录且未提供 access token` | 填的不是控制台生成的**系统访问令牌**（`sk-` 中转 Key 不行），或该站要求带 `New-Api-User` 数字用户 ID |
 | NewAPI 报 `没有 quota / used_quota` | 令牌有效但用户 ID 不对（读到的是空用户对象），核对控制台个人信息里的数字 ID |

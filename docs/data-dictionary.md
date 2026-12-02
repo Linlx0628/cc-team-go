@@ -42,7 +42,7 @@
 |---|---|---|
 | **业务日** | 一律**北京时间 UTC+8** 的 `YYYY-MM-DD` 字符串；所有 `date` / `day` / `period_start` / `bucket_start`（日粒度）字段均为此口径。**绝不存 UTC 日期**。 | `2026-11-07` |
 | **周/月周期** | 周起点=周一 00:00，月起点=1 日 00:00（均为北京时区）。周期是**闭区间**：`[start, nextStart-1 天]`，展示层 `end = nextStart - 1 day`。 | 2026-11-07 所在周 = `2026-11-02 ~ 2026-11-08` |
-| **半小时槽** | `hour` 列存 `HH:00` / `HH:30`（24 小时制、2 位补零），例如 `00:30`、`23:00`。用于 `usage_hourly*`、`usage_daily_hourly`。 | `09:00`、`09:30` |
+| **15 分钟槽** | `hour` 列存 `HH:00` / `HH:15` / `HH:30` / `HH:45`（24 小时制、2 位补零），例如 `00:15`、`23:45`。用于 `usage_hourly*`、`usage_daily_hourly`。 | `09:00`、`09:15`、`09:30`、`09:45` |
 | **事件时间** | 旧版混用两类：① ISO UTC 字符串（`new Date().toISOString()`，如 `time`/`created_at`/`updated_at` TEXT）；② epoch 毫秒整数（`point_usage.updated_at`、`member_profile_preference.updated_at`、`point_requests.created_at`、`point_period_ops.reset_at`）。新库统一为 `*_at TIMESTAMPTZ`（UTC），毫秒语义字段用 `*_ms BIGINT`。迁移时按列逐个映射，**不可统一强转**。 | `2026-11-07T06:39:24.000Z` |
 | **峰谷时段** | 用「北京分钟数」判定：`(Date.now() + 8*3600*1000) % 86400000 / 60000`，区间 `[start, end)`；支持跨午夜 `start>end` → `[start,24h) ∪ [0,end)`。 | 22:00–02:00 |
 | **每日剪枝** | 旧版懒触发：每天首次记账时 `pruneOldDataIfNewDay()`；新库由 worker 定时任务在**北京时间 00:05** 执行，可重入。 | — |
@@ -102,7 +102,7 @@
 |---|---|---|
 | `users`、`usage_daily`、`usage_model`、`point_usage`、`point_period_ops`、`kv_meta`、`check_ins`、`point_check_ins`、`quota_requests`、`member_profile_preference`、`point_grants`、`notifications`、`notification_reads`、`member_notify`、`code_review_repo_state`、`quota_adjust_history`（行数裁剪） | **永久**（随数据保留策略，不自动删） | 其中 `quota_adjust_history` 保留最近 100 行（插入后裁剪）；`audit_log` 保留最近 3000 行。 |
 | `usage_daily_model`、`usage_hourly_model`、`usage_hourly`、`usage_daily_client` | **400 天** | 按 `date < cutoff400`；不能低于 ~380 天（「按年」窗口最早几天依赖它）。 |
-| `usage_daily_hourly`、`errors`、`quota_daily_ops` | **7 天** | `usage_daily_hourly` 存当天 48 槽；`errors` 另裁到 200 行。 |
+| `usage_daily_hourly`、`errors`、`quota_daily_ops` | **7 天** | `usage_daily_hourly` 存当天 96 槽；`errors` 另裁到 200 行。 |
 | `usage_session`、`point_requests`、`tool_events`、`production_alerts`、`code_review_runs`（及其 comments） | **90 天** | `usage_session` 与 `tool_events` 必须同期限（项目分布以 session 连接 tool_events，否则出现孤儿会话）；评审另「每仓库保留 50 条」。 |
 | `concurrency_minute` | **30 天** | 分钟桶；秒级明细内存 6h。 |
 | `image_bridge_cache` | 最近 **5000 条** | 按 `ts` 滚动裁剪。 |
@@ -137,11 +137,11 @@
 - 字段：`profile`、`date`、`user_key`、`model` 均 TEXT NOT NULL；`input_tokens`、`output_tokens`、`requests`、`cache_creation`、`cache_read`、`weighted_tokens` 均 INTEGER DEFAULT 0；`billing_weighted_tokens` INTEGER NULL
 - 口径：日粒度模型分布图；与 `usage_daily_client` 同期限（400 天）。`cache_creation/cache_read` 由 ALTER 补列，新写入才统计。
 
-#### `usage_daily_hourly` — 方案 × 日 × 用户 × 半小时槽
+#### `usage_daily_hourly` — 方案 × 日 × 用户 × 15 分钟槽
 - 主键：`(profile, date, user_key, hour)`
 - 索引：无（保留 7 天，量小）
-- 字段：`profile`、`date`、`user_key`、`hour`（`HH:00`/`HH:30`）TEXT NOT NULL；`requests`、`input_tokens`、`output_tokens`、`cache_creation`、`cache_read`、`weighted_tokens` 均 INTEGER DEFAULT 0
-- 口径：当天 48 槽；保留 7 天。
+- 字段：`profile`、`date`、`user_key`、`hour`（`HH:00`/`HH:15`/`HH:30`/`HH:45`）TEXT NOT NULL；`requests`、`input_tokens`、`output_tokens`、`cache_creation`、`cache_read`、`weighted_tokens` 均 INTEGER DEFAULT 0
+- 口径：当天 96 槽（15 分钟）；保留 7 天。
 
 #### `usage_model` — 方案 × 模型 累计
 - 主键：`(profile, model)`
@@ -371,7 +371,7 @@
 4. `usage_hourly`；
 5. `usage_daily_model`；
 6. `usage_daily_client`；
-7. `usage_daily_hourly`（48 槽，按半小时取整）；
+7. `usage_daily_hourly`（96 槽，按 15 分钟取整）；
 8. `usage_hourly_model`；
 9. `usage_session`（`session!=="nosession"` 才写）；
 10. 点数模式追加：`point_usage`（day/week/month 三桶 upsert）+ `point_requests`（一条凭证）；

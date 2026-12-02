@@ -25,7 +25,7 @@ info:
     ### 通用约定
     * 管理/成员接口成功体普遍为 `{ok:true, ...}`，错误体为 `{error:"中文文案"}`；HTTP 状态码 400/401/403/404/409/413/429/500。
     * 数据面**保真**：Anthropic 与 Responses 两协议各自保持旧版错误体形状与 SSE 事件字节级透传（见 `docs/protocol-contract.md`）。
-    * 时间口径：业务「日」为北京时间 `YYYY-MM-DD`；事件时间为 UTC ISO 8601 或 epoch ms；小时桶为 `HH:00` / `HH:30` 半小时槽。
+    * 时间口径：业务「日」为北京时间 `YYYY-MM-DD`；事件时间为 UTC ISO 8601 或 epoch ms；小时桶为 `HH:00` / `HH:15` / `HH:30` / `HH:45` 的 15 分钟槽。
     * 分页：`/api/my-usage/requests` 为游标（`limit`+`beforeId`），`/api/audit-log`、`/api/code-review/runs` 为 `limit`+`offset`。
     * 幂等：写接口建议携带 `Idempotency-Key`（v1 目标，`idempotency_keys` 表；旧版未强制）；关键幂等键见各端点 description。
     * 路径沿用旧版 `/api/*`（前端与 121 个测试的既有契约）；REFACTOR-PLAN §6 计划中的 `/api/v1/*` 前缀兼容层尚未定案（**待确认**）。

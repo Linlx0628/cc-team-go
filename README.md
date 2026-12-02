@@ -147,7 +147,7 @@ image_bridge_cache 缓存 + 失败降级）/gzip 降级/并发采样）、记账
 产出质量分析（工具事件采集→指标/项目归因/告警/成本/HTML 报告）、报表导出（HTML/XLSX/CSV +
 export_jobs，产物可落对象存储 fs/S3/MinIO）、方案单模型消耗归因（`/api/plan-model-analysis`）、数据管理（导入预览/应用/清空/导出/
 统计清理/运维动作）、排行榜 7 维（质量/行数/效率已接 production 指标）、
-会话/半小时/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
+会话/15 分钟/并发读端点、多库（PG18/MySQL8/SQLite 均完成 DDL+ETL+运行验证）、ETL、部署脚手架、
 metrics/readyz、访问日志采样（`log.requestSampleRate`）、会话标题增强（本机 Claude/Codex 会话文件，可选）、golden fixtures 回放（14 例）、
 端到端 HTTP 冒烟（SQLite 125 项 / PostgreSQL 132 项，`scripts/e2e.sh`）、多实例 nginx 负载均衡
 （HTTP/1.1 与 HTTPS+HTTP/2 均实测，见 `docs/LB-TEST.md`）、客户端响应压缩/ETag（见 `docs/PERFORMANCE.md`）。
