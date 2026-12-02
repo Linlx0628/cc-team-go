@@ -156,3 +156,40 @@ func keysOf(m map[string]any) []string {
 	}
 	return out
 }
+
+func TestStatsUserAndDateFilter(t *testing.T) {
+	env := newTestEnv(t)
+	env.login()
+	seedStats(t, env.srv)
+	ctx := context.Background()
+	// Second user on a different day so the filters are observable.
+	if err := env.srv.store.RecordUsageBatch(ctx, []store.UsageEvent{{
+		Profile: "glm", UserKey: "jx-other", UserName: "另一账号", Date: "2026-11-05", Hour: "09:00",
+		Model: "glm-4.5", Client: "curl", At: statsTestTime.AddDate(0, 0, -1),
+		InputTokens: 10, OutputTokens: 5, Requests: 1, WeightedTokens: 15,
+	}}); err != nil {
+		t.Fatalf("seed second user: %v", err)
+	}
+
+	resp, raw := env.get("/api/stats?section=users&user=jx-other")
+	mustStatus(t, resp, 200)
+	data := decodeMap(t, raw)
+	users := data["users"].(map[string]any)
+	if len(users) != 1 || users["jx-other****"] == nil {
+		t.Fatalf("user filter users = %#v", users)
+	}
+	if len(data["daily"].(map[string]any)) != 1 {
+		t.Fatalf("user filter daily = %#v", data["daily"])
+	}
+
+	resp, raw = env.get("/api/stats?section=users&start=2026-11-06&end=2026-11-06")
+	mustStatus(t, resp, 200)
+	data = decodeMap(t, raw)
+	users = data["users"].(map[string]any)
+	if len(users) != 1 || users["jx-test****"] == nil {
+		t.Fatalf("date filter users = %#v", users)
+	}
+	if data["daily"].(map[string]any)["2026-11-05"] != nil {
+		t.Fatalf("date filter leaked older day: %#v", data["daily"])
+	}
+}

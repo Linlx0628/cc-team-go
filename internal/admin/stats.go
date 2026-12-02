@@ -120,6 +120,14 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if start := strings.TrimSpace(q.Get("start")); statsDateRe.MatchString(start) {
 		wideFloor = start
 	}
+	endDate := ""
+	if end := strings.TrimSpace(q.Get("end")); statsDateRe.MatchString(end) {
+		endDate = end
+	}
+	userKey := strings.TrimSpace(q.Get("user"))
+	if userKey == "all" {
+		userKey = ""
+	}
 
 	data := map[string]any{
 		"generatedAt": now.UTC().Format(time.RFC3339Nano),
@@ -167,19 +175,19 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	group, gctx := errgroup.WithContext(ctx)
 	group.SetLimit(4)
 	group.Go(func() error {
-		agg, aggErr = s.aggregateStats(gctx, suffixFilter, wideFloor, needs)
+		agg, aggErr = s.aggregateStats(gctx, statsFilter{suffixFilter: suffixFilter, userKey: userKey, from: wideFloor, to: endDate}, needs)
 		return nil
 	})
 	if section == "" || section == "overview" {
 		group.Go(func() error {
-			hm, hmErr = s.hourlyModels(gctx, suffixFilter, hourlyChartFloor(now))
+			hm, hmErr = s.hourlyModels(gctx, statsFilter{suffixFilter: suffixFilter, userKey: userKey, from: hourlyChartFloor(now), to: endDate})
 			return nil
 		})
 	}
 	needPD := section == "" || section == "overview" || section == "users" || section == "profiles" || wantPDM
 	if needPD {
 		group.Go(func() error {
-			pd, pdm, pdErr = s.profileDaily(gctx, suffixFilter, wideFloor, wantPDM)
+			pd, pdm, pdErr = s.profileDaily(gctx, statsFilter{suffixFilter: suffixFilter, userKey: userKey, from: wideFloor, to: endDate}, wantPDM)
 			return nil
 		})
 	}
@@ -309,7 +317,7 @@ func statsNeedsFor(section string) statsNeeds {
 	return all
 }
 
-func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wideFloor string, needs statsNeeds) (map[string]any, error) {
+func (s *Server) aggregateStats(ctx context.Context, filter statsFilter, needs statsNeeds) (map[string]any, error) {
 	out := map[string]any{
 		"users":        map[string]statsUser{},
 		"daily":        map[string]map[string]statsDaily{},
@@ -320,7 +328,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 		"dailyHourly":  map[string]map[string]map[string]statsHourly{},
 		"errors":       []statsError{},
 	}
-	where, binds, skip := statsWhere(suffixFilter)
+	where, binds, skip := statsWhereFilter(filter)
 	if skip {
 		return out, nil
 	}
@@ -349,7 +357,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 	}
 
 	if needs.users {
-		if rows := q(`SELECT user_key, MAX(name), SUM(total_input), SUM(total_output), SUM(total_requests), SUM(cache_creation), SUM(cache_read), MAX(last_active) FROM users __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
+		if rows := q(`SELECT user_key, COALESCE(MAX((SELECT name FROM users u WHERE u.user_key = usage_daily.user_key AND u.profile = usage_daily.profile)), ''), SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cache_creation), SUM(cache_read), MAX(date) FROM usage_daily __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
 			for rows.Next() {
 				var key, name, last string
 				var ti, to, tr, cc, cr int64
@@ -385,7 +393,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 
 	}
 	if needs.models {
-		if rows := q(`SELECT model, SUM(tokens), SUM(requests) FROM usage_model __WHERE__ GROUP BY model`, "", nil...); rows != nil {
+		if rows := q(`SELECT model, SUM(input_tokens + output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY model`, "", nil...); rows != nil {
 			models := out["models"].(map[string]statsModelTokens)
 			for rows.Next() {
 				var model string
@@ -400,7 +408,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 
 	}
 	if needs.hourly {
-		if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_hourly __WHERE__ GROUP BY date, hour`, "date >= ?", hourlyChartFloor(biztime.Now())); rows != nil {
+		if rows := q(`SELECT date, hour, SUM(requests), SUM(input_tokens), SUM(output_tokens), SUM(cache_creation), SUM(cache_read) FROM usage_daily_hourly __WHERE__ GROUP BY date, hour`, "", nil...); rows != nil {
 			hourly := out["hourly"].(map[string]map[string]statsHourly)
 			count := 0
 			_ = count
@@ -420,7 +428,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 
 	}
 	if needs.dailyModels {
-		if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "date >= ?", wideFloor); rows != nil {
+		if rows := q(`SELECT date, user_key, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model __WHERE__ GROUP BY date, user_key, model`, "", nil...); rows != nil {
 			dm := out["dailyModels"].(map[string]map[string]map[string]statsModelDay)
 			for rows.Next() {
 				var date, key, model string
@@ -442,7 +450,7 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 
 	}
 	if needs.clients {
-		if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "date >= ?", wideFloor); rows != nil {
+		if rows := q(`SELECT date, user_key, client, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_client __WHERE__ GROUP BY date, user_key, client`, "", nil...); rows != nil {
 			dc := out["dailyClients"].(map[string]map[string]map[string]statsModelDay)
 			for rows.Next() {
 				var date, key, client string
@@ -486,7 +494,18 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 
 	}
 	if needs.errors {
-		if rows := q(`SELECT id, time, user_name, status_code, error, path, model FROM errors __WHERE__ ORDER BY id DESC LIMIT 200`, "", nil...); rows != nil {
+		errPreds := []string{}
+		errArgs := []any{}
+		if where != "" {
+			errPreds = append(errPreds, strings.ReplaceAll(where, "date", "substr(time,1,10)"))
+			errArgs = append(errArgs, binds...)
+		}
+		errSQL := `SELECT id, time, user_name, status_code, error, path, model FROM errors`
+		if len(errPreds) > 0 {
+			errSQL += " WHERE " + strings.Join(errPreds, " AND ")
+		}
+		errSQL += ` ORDER BY id DESC LIMIT 200`
+		if rows, err := s.db.QueryContext(ctx, s.d.Rebind(errSQL), errArgs...); err == nil {
 			errs := out["errors"].([]statsError)
 			for rows.Next() {
 				var e statsError
@@ -501,26 +520,54 @@ func (s *Server) aggregateStats(ctx context.Context, suffixFilter []string, wide
 			}
 			out["errors"] = errs
 			rows.Close()
+		} else {
+			s.log.Warn("stats errors query", "err", err)
 		}
 	}
-	_ = wideFloor
 	return out, nil
 }
 
-// statsWhere builds the optional "profile IN (...)" predicate.
-func statsWhere(suffixFilter []string) (where string, binds []any, skip bool) {
-	if suffixFilter == nil {
-		return "", nil, false
+// statsFilter narrows every stats query by profile, user and date window.
+type statsFilter struct {
+	suffixFilter []string
+	userKey      string
+	from         string
+	to           string
+}
+
+// statsWhereFilter builds the shared predicate. A nil suffixFilter means all
+// profiles; an empty non-nil slice matches nothing.
+func statsWhereFilter(f statsFilter) (where string, binds []any, skip bool) {
+	parts := []string{}
+	if f.suffixFilter != nil {
+		if len(f.suffixFilter) == 0 {
+			return "", nil, true
+		}
+		ph := make([]string, len(f.suffixFilter))
+		for i, sfx := range f.suffixFilter {
+			ph[i] = "?"
+			binds = append(binds, sfx)
+		}
+		parts = append(parts, "profile IN ("+strings.Join(ph, ",")+")")
 	}
-	if len(suffixFilter) == 0 {
-		return "", nil, true
+	if f.userKey != "" {
+		if strings.HasSuffix(f.userKey, "****") {
+			parts = append(parts, "user_key LIKE ?")
+			binds = append(binds, strings.TrimSuffix(f.userKey, "****")+"%")
+		} else {
+			parts = append(parts, "user_key = ?")
+			binds = append(binds, f.userKey)
+		}
 	}
-	ph := make([]string, len(suffixFilter))
-	for i, sfx := range suffixFilter {
-		ph[i] = "?"
-		binds = append(binds, sfx)
+	if f.from != "" {
+		parts = append(parts, "date >= ?")
+		binds = append(binds, f.from)
 	}
-	return "profile IN (" + strings.Join(ph, ",") + ")", binds, false
+	if f.to != "" {
+		parts = append(parts, "date <= ?")
+		binds = append(binds, f.to)
+	}
+	return strings.Join(parts, " AND "), binds, false
 }
 
 func maskUserKey(key string) string {
@@ -828,20 +875,14 @@ func (s *Server) quotaOpsByUser(ctx context.Context, pool, date string) map[stri
 }
 
 // hourlyModels loads the 24h per-model chart source (hourlyChartFloor bound).
-func (s *Server) hourlyModels(ctx context.Context, suffixFilter []string, floor string) (map[string]map[string]map[string]statsModelDay, error) {
+func (s *Server) hourlyModels(ctx context.Context, filter statsFilter) (map[string]map[string]map[string]statsModelDay, error) {
 	out := map[string]map[string]map[string]statsModelDay{}
-	where, binds, skip := statsWhere(suffixFilter)
+	where, binds, skip := statsWhereFilter(filter)
 	if skip {
 		return out, nil
 	}
-	preds := []string{"date >= ?"}
-	args := []any{floor}
-	if where != "" {
-		preds = append([]string{where}, preds...)
-		args = append(binds, args...)
-	}
-	q := "SELECT date, hour, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_hourly_model WHERE " + strings.Join(preds, " AND ") + " GROUP BY date, hour, model"
-	rows, err := s.db.QueryContext(ctx, s.d.Rebind(q), args...)
+	q := "SELECT date, hour, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_hourly_model " + statsPred(where) + " GROUP BY date, hour, model"
+	rows, err := s.db.QueryContext(ctx, s.d.Rebind(q), binds...)
 	if err != nil {
 		return nil, err
 	}
@@ -864,10 +905,10 @@ func (s *Server) hourlyModels(ctx context.Context, suffixFilter []string, floor 
 }
 
 // profileDaily / profileDailyModels power the per-profile stacked charts.
-func (s *Server) profileDaily(ctx context.Context, suffixFilter []string, wideFloor string, includeModels bool) (map[string]map[string]statsDaily, map[string]map[string]map[string]statsModelDay, error) {
+func (s *Server) profileDaily(ctx context.Context, filter statsFilter, includeModels bool) (map[string]map[string]statsDaily, map[string]map[string]map[string]statsModelDay, error) {
 	daily := map[string]map[string]statsDaily{}
 	dailyModels := map[string]map[string]map[string]statsModelDay{}
-	where, binds, skip := statsWhere(suffixFilter)
+	where, binds, skip := statsWhereFilter(filter)
 	if skip {
 		return daily, dailyModels, nil
 	}
@@ -894,15 +935,8 @@ func (s *Server) profileDaily(ctx context.Context, suffixFilter []string, wideFl
 		return daily, dailyModels, nil
 	}
 
-	preds := []string{}
-	args := []any{}
-	if where != "" {
-		preds = append(preds, where)
-		args = append(args, binds...)
-	}
-	preds = append(preds, "date >= ?")
-	args = append(args, wideFloor)
-	q2 := `SELECT profile, date, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model WHERE ` + strings.Join(preds, " AND ") + ` GROUP BY profile, date, model`
+	q2 := `SELECT profile, date, model, SUM(input_tokens), SUM(output_tokens), SUM(requests) FROM usage_daily_model ` + statsPred(where) + ` GROUP BY profile, date, model`
+	args := binds
 	rows2, err := s.db.QueryContext(ctx, s.d.Rebind(q2), args...)
 	if err != nil {
 		return daily, nil, err
