@@ -319,14 +319,16 @@ func statsNeedsFor(section string) statsNeeds {
 
 func (s *Server) aggregateStats(ctx context.Context, filter statsFilter, needs statsNeeds) (map[string]any, error) {
 	out := map[string]any{
-		"users":        map[string]statsUser{},
-		"daily":        map[string]map[string]statsDaily{},
-		"models":       map[string]statsModelTokens{},
-		"hourly":       map[string]map[string]statsHourly{},
-		"dailyModels":  map[string]map[string]map[string]statsModelDay{},
-		"dailyClients": map[string]map[string]map[string]statsModelDay{},
-		"dailyHourly":  map[string]map[string]map[string]statsHourly{},
-		"errors":       []statsError{},
+		// 24h 图表桶宽：15 分钟（前端据此区分新版 96 槽与旧版半小时数据）。
+		"bucketMinutes": biztime.QuarterHourMinutes,
+		"users":         map[string]statsUser{},
+		"daily":         map[string]map[string]statsDaily{},
+		"models":        map[string]statsModelTokens{},
+		"hourly":        map[string]map[string]statsHourly{},
+		"dailyModels":   map[string]map[string]map[string]statsModelDay{},
+		"dailyClients":  map[string]map[string]map[string]statsModelDay{},
+		"dailyHourly":   map[string]map[string]map[string]statsHourly{},
+		"errors":        []statsError{},
 	}
 	where, binds, skip := statsWhereFilter(filter)
 	if skip {
