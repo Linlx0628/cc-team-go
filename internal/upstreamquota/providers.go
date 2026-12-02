@@ -757,3 +757,76 @@ func parseSiliconFlowConsole(profileJSON, walletsJSON map[string]any, now time.T
 	}
 	return items, warnings
 }
+
+// runXiaomiMiMoPlan 查询小米 MiMo Token Plan 套餐积分（旧版 xiaomimimo-plan 移植）。
+// 普通 API Key（sk-）查不了套餐，本地直接拦截，避免一次无意义的 401。
+func runXiaomiMiMoPlan(ctx context.Context, s *Service, d *def, pc *config.UpstreamProvider, cred *credential, env *queryEnv) (queryResult, error) {
+	key := strings.TrimSpace(cred.Key)
+	if strings.HasPrefix(key, "sk-") {
+		return queryResult{}, errors.New("填的是普通 API Key（sk-…），查不了套餐余量；" +
+			"套餐接口要用 Token Plan 控制台发的专属 Key（tp-…），账户余额请用「小米 MiMo 开放平台」卡片")
+	}
+	base := baseOf(cred.BaseURL, "https://token-plan-cn.xiaomimimo.com")
+	res, err := s.httpJSON(ctx, "GET", base+"/v1/platform/token_plan", bearerHeaders(key), "", env.timeoutMS)
+	if err != nil {
+		return queryResult{}, runErr(err, cred)
+	}
+	if !res.OK {
+		return queryResult{}, runErr(apiError(res, "（tp- Key 无效或套餐已失效：去 Token Plan 控制台核对专属 Base URL 与 Key）"), cred)
+	}
+	items, plan, perr := parseXiaomiMiMoTokenPlan(res.JSON)
+	if perr != nil {
+		return queryResult{}, perr
+	}
+	return queryResult{Items: items, Plan: plan}, nil
+}
+
+func parseXiaomiMiMoTokenPlan(j map[string]any) ([]Item, string, error) {
+	q := mapOf(j["quota"])
+	period := mapOf(j["period"])
+	total, hasTotal := numField(q, "total_credits")
+	used, hasUsed := numField(q, "used_credits")
+	remaining, hasRemaining := numField(q, "remaining_credits")
+	if !hasRemaining && hasTotal && hasUsed {
+		remaining = math.Max(0, total-used)
+		hasRemaining = true
+	}
+	item := Item{
+		ID: "token-plan", Label: "套餐余量（积分）", Kind: "quota",
+		Unit: "积分", Plan: true,
+		Note: "total_credits 含官方补偿积分",
+	}
+	if hasTotal {
+		item.Total = floatPtr(total)
+	}
+	if hasUsed {
+		item.Used = floatPtr(used)
+	}
+	if hasRemaining {
+		item.Remaining = floatPtr(remaining)
+	}
+	item.Percent = pctOf(item.Used, item.Total, nil)
+	item.ResetsAt = mimoUTCTime(period["end_at"])
+	plan := strings.TrimSpace(stringOf(j["plan_code"]))
+	return []Item{item}, plan, nil
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+func stringOf(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func mimoUTCTime(v any) *time.Time {
+	s := strings.TrimSpace(stringOf(v))
+	if len(s) < 19 {
+		return nil
+	}
+	t, err := time.Parse("2006-01-02 15:04:05", strings.Replace(s[:19], "T", " ", 1))
+	if err != nil {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}

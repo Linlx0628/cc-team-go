@@ -126,6 +126,19 @@ func TestWave4UpstreamQuotaConfigAndSave(t *testing.T) {
 	resp, _ = env.postJSON("/api/upstream-quota/save", map[string]any{"unknownField": 1}, csrf)
 	mustStatus(t, resp, http.StatusBadRequest)
 
+	// 旧 Node 的 xiaomimimo-plan + 未知 legacy id 不应阻断整页保存。
+	resp, _ = env.postJSON("/api/upstream-quota/save", map[string]any{
+		"providers": map[string]any{
+			"xiaomimimo-plan": map[string]any{"enabled": false, "keySource": "inline", "apiKey": "tp-test"},
+			"legacy-gone":     map[string]any{"enabled": false, "keySource": "inline", "apiKey": "sk-old"},
+		},
+	}, csrf)
+	mustStatus(t, resp, http.StatusOK)
+	cfg = env.cfg.Current()
+	if cfg.UpstreamQuota.Providers["xiaomimimo-plan"] == nil || cfg.UpstreamQuota.Providers["legacy-gone"] == nil {
+		t.Fatalf("legacy providers not persisted: %+v", cfg.UpstreamQuota.Providers)
+	}
+
 	// Snapshot / refresh(unknown id) / console-login(不支持的接入点 400)。
 	resp, _ = env.get("/api/upstream-quota")
 	mustStatus(t, resp, http.StatusOK)

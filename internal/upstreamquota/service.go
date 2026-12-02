@@ -633,7 +633,9 @@ func (s *Service) Tick(ctx context.Context) (*Snapshot, error) {
 func Validate(uq config.UpstreamQuotaConfig) error {
 	for id := range uq.Providers {
 		if providerDef(id) == nil {
-			return fmt.Errorf("未知的上游额度平台：%s", id)
+			// 兼容旧 Node 配置中已下线/尚未移植的平台 id：保留配置、快照跳过即可，
+			// 不能因为一个未知平台阻断整个上游设置保存。
+			continue
 		}
 	}
 	for _, site := range uq.Sites {

@@ -457,8 +457,8 @@ func TestSitesSnapshotEnabledAndDisabled(t *testing.T) {
 	if got := atomic.LoadInt32(&calls); got != 1 {
 		t.Fatalf("requests = %d, want 1 (disabled site must not query)", got)
 	}
-	if len(snap.Providers) != 21 {
-		t.Fatalf("providers = %d, want 21", len(snap.Providers))
+	if len(snap.Providers) != 22 {
+		t.Fatalf("providers = %d, want 22", len(snap.Providers))
 	}
 	if len(snap.Sites) != 2 {
 		t.Fatalf("sites = %d, want 2", len(snap.Sites))
@@ -479,7 +479,7 @@ func TestSitesSnapshotEnabledAndDisabled(t *testing.T) {
 			}
 		}
 	}
-	want := Summary{Total: 23, Configured: 1, OK: 1, Unconfigured: 20, AlertPercent: 20}
+	want := Summary{Total: 24, Configured: 1, OK: 1, Unconfigured: 21, AlertPercent: 20}
 	if snap.Summary != want {
 		t.Fatalf("summary = %+v, want %+v", snap.Summary, want)
 	}
@@ -493,8 +493,8 @@ func TestSitesCatalogGrouping(t *testing.T) {
 	s := New(Deps{Config: func() *config.Config { return c }})
 
 	cat := s.Catalog()
-	if len(cat) != 23 {
-		t.Fatalf("catalog = %d, want 21 providers + 2 sites", len(cat))
+	if len(cat) != 24 {
+		t.Fatalf("catalog = %d, want 22 providers + 2 sites", len(cat))
 	}
 	lemon := findStatus(cat, "sub2api:lemon")
 	if lemon == nil || lemon.Kind != "site" || lemon.SiteKey != "lemon" ||

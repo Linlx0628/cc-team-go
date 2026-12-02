@@ -215,6 +215,16 @@ var providerDefs = []*def{
 		ConsoleURL: "https://platform.xiaomimimo.com/console/balance",
 		// TODO(upstreamquota): 读控制台 /api/v1/balance（Cookie 四段）。
 	},
+	{
+		ID: "xiaomimimo-plan", Name: "小米 MiMo Token Plan", Group: groupPlan, Credential: "apiKey",
+		MatchHosts: []string{"token-plan-cn.xiaomimimo.com"}, DefaultEnabled: false,
+		DefaultKeySource: "inline", Experimental: true, Bucket: bucketPlan,
+		ConsoleURL: "https://platform.xiaomimimo.com/#/console/plan-manage",
+		DocsURL:    "https://mimo.mi.com/docs/zh-CN/api/asset/credits-get",
+		Note: "GET /v1/platform/token_plan（官方文档化接口），查套餐积分余量与到期时间。" +
+			"必须用 Token Plan 控制台发的专属 Key（tp-…）；sk- 是普通 API Key，查不了套餐。",
+		Run: runXiaomiMiMoPlan,
+	},
 	// ── 云平台账户 ──────────────────────────────────────────────────────────
 	{
 		ID: "volcengine", Name: "火山引擎方舟", Group: groupCloud, Credential: "accessKey",

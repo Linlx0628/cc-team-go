@@ -49,8 +49,8 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 func TestCatalog(t *testing.T) {
 	s := New(Deps{})
 	cat := s.Catalog()
-	if len(cat) != len(providerDefs) || len(cat) != 21 {
-		t.Fatalf("catalog = %d, want 21 (= %d)", len(cat), len(providerDefs))
+	if len(cat) != len(providerDefs) || len(cat) != 22 {
+		t.Fatalf("catalog = %d, want 22 (= %d)", len(cat), len(providerDefs))
 	}
 	seen := map[string]bool{}
 	for _, st := range cat {
@@ -81,15 +81,15 @@ func TestSnapshotDisabled(t *testing.T) {
 	if snap.Enabled {
 		t.Fatal("snapshot should be disabled")
 	}
-	if len(snap.Providers) != 21 {
-		t.Fatalf("providers = %d, want catalog of 21", len(snap.Providers))
+	if len(snap.Providers) != 22 {
+		t.Fatalf("providers = %d, want catalog of 22", len(snap.Providers))
 	}
 	for _, st := range snap.Providers {
 		if st.Error == "" || st.Configured {
 			t.Fatalf("disabled provider %s: %+v", st.Key, st)
 		}
 	}
-	if snap.Summary.Total != 21 {
+	if snap.Summary.Total != 22 {
 		t.Fatalf("summary total = %d", snap.Summary.Total)
 	}
 }
@@ -376,8 +376,8 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("empty config should validate: %v", err)
 	}
 	uq.Providers = map[string]*config.UpstreamProvider{"nope": {Enabled: true}}
-	if err := Validate(uq); err == nil || !strings.Contains(err.Error(), "未知") {
-		t.Fatalf("unknown provider err = %v", err)
+	if err := Validate(uq); err != nil {
+		t.Fatalf("unknown provider should not block save: %v", err)
 	}
 	uq = config.UpstreamQuotaConfig{Sites: []*config.UpstreamSite{{Key: "", Type: "newapi"}}}
 	if err := Validate(uq); err == nil || !strings.Contains(err.Error(), "key") {
@@ -386,5 +386,30 @@ func TestValidate(t *testing.T) {
 	uq = config.UpstreamQuotaConfig{Sites: []*config.UpstreamSite{{Key: "s1", Type: "newapi"}}}
 	if err := Validate(uq); err != nil {
 		t.Fatalf("valid site err = %v", err)
+	}
+}
+
+func TestXiaomiMiMoPlanDefAndParser(t *testing.T) {
+	d := providerDef("xiaomimimo-plan")
+	if d == nil || d.Bucket != bucketPlan || d.Credential != "apiKey" {
+		t.Fatalf("def = %+v", d)
+	}
+	j := map[string]any{
+		"plan_code": "mimo-pro",
+		"quota": map[string]any{
+			"total_credits": float64(1000), "used_credits": float64(250), "remaining_credits": float64(750),
+		},
+		"period": map[string]any{"start_at": "2026-12-01T00:00:00Z", "end_at": "2027-01-01T00:00:00Z"},
+	}
+	items, plan, err := parseXiaomiMiMoTokenPlan(j)
+	if err != nil || len(items) != 1 || plan != "mimo-pro" {
+		t.Fatalf("items=%+v plan=%q err=%v", items, plan, err)
+	}
+	it := items[0]
+	if it.Total == nil || *it.Total != 1000 || it.Used == nil || *it.Used != 250 || it.Percent == nil || *it.Percent != 25 {
+		t.Fatalf("item = %+v", it)
+	}
+	if it.ResetsAt == nil || it.ResetsAt.Year() != 2027 {
+		t.Fatalf("resetsAt = %v", it.ResetsAt)
 	}
 }

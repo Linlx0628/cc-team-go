@@ -42,6 +42,7 @@
 | 余额 | NewAPI（**可加多个站点**） | 剩余额度（`quota ÷ quota_per_unit`）、累计请求 | 控制台生成的**系统访问令牌** + 数字用户 ID | 站点管理面 `GET /api/user/self`（开源网关，one-api 衍生） |
 | 余额 | 硅基流动 SiliconFlow | **可用余额**（现金 + 代金券合计）+ 每张代金券的剩余 / 面额 / 有效期（CNY） | 控制台会话令牌（`__SF_auth.session-token`）+ 账号 ID（`x-subject-id`） | 控制台 walletd 接口（`/api/v1/subject/profile` + `/api/v1/subject/wallets?stage=3`，私有 experimental）。官方 `GET /v1/user/info` **已于 2026 年初下线**（410 + code 20092），见下节 |
 | 余额 | 小米 MiMo 开放平台 | 账户余额（现金 + 赠送，CNY） | 控制台 Cookie 整段（`userId` + 三段 `api-platform_*`） | 控制台内部接口 `GET /api/v1/balance`（私有 experimental，见[下节](#小米-mimo-开放平台官方没有余额接口直接读控制台的)） |
+| Plan | 小米 MiMo Token Plan | 套餐积分余量（total/used/remaining）、套餐名、到期时间 | Token Plan 控制台发的专属 Key（`tp-…`；`sk-` 查不了套餐） | 官方 `GET /v1/platform/token_plan`（Bearer `tp-` Key；默认 `https://token-plan-cn.xiaomimimo.com`，可在接入点覆盖改域名） |
 | Plan | 腾讯云 TokenHub Coding Plan | 5 小时 / 每周 / 每订阅月用量 | — | 官方只在控制台展示，无 API |
 | Plan | 阿里云百炼 Coding Plan | 5 小时 / 每周 / 计费月三个窗口的已用额度（**接口不给单位，数字原样显示**）；套餐名 / 状态 / 到期 / 剩余天数 | 控制台令牌（与「阿里云百炼 Token Plan」共用同一份；「一键获取令牌」或 AK/SK 自动换取） | 百炼控制台网关（`zeldaEasy.bailian-commerce.codingPlan.queryCodingPlanInstanceInfoV2`，私有 experimental，见[下节](#阿里云百炼-coding-plan同一个控制台令牌读三个窗口)） |
 | Plan | 腾讯 CodeBuddy | 套餐与用量 | — | 官方只在网页展示 |
@@ -395,6 +396,15 @@ header: x-subject-id: <账号 ID>        # 缺了服务端回 400 validate error
 ⚠️ 控制台会话**权限比 API Key 大**（能操作账号下的东西），只填在本机设置页里即可；和 API Key 一样以**明文**存在 `config.yaml` 的 `upstreamQuota` 里。
 
 ⚠️ 这两个接口是**控制台内部接口**（社区逆向，官方随时可能改），所以归为 experimental；接口一变就把这个平台的开关关掉。
+
+
+### 小米 MiMo Token Plan：套餐积分（`xiaomimimo-plan`）
+
+旧的 Node 版把小米拆成两张卡：`xiaomimimo`（余额，控制台 Cookie）与 `xiaomimimo-plan`（Token Plan，专属 API Key）。Go 版两张都保留，旧配置里的 `xiaomimimo-plan` 不需要改名。
+
+- **凭据**：Token Plan 控制台（`platform.xiaomimimo.com/#/console/plan-manage`）→ 专属 API Key（`tp-…`）。普通 `sk-` Key 查套餐会被本地拦截并提示，不会发上游 401。
+- **接口**：`GET /v1/platform/token_plan`（默认 Base URL `https://token-plan-cn.xiaomimimo.com`，可在卡片的「接入点覆盖」改）。返回 `quota.total_credits / used_credits / remaining_credits` 与 `period.start_at / end_at`（UTC），面板显示套餐积分、套餐名与到期时间。
+- **保存兼容**：`upstreamQuota.providers` 中出现未移植/已下线的旧平台 id 时，保存**不再报「未知的上游额度平台」**；未知 id 会保留在配置里，快照跳过它，不影响其他平台保存。
 
 ### 小米 MiMo 开放平台：官方没有余额接口，直接读控制台的
 
