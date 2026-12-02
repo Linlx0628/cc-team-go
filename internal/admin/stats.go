@@ -357,7 +357,7 @@ func (s *Server) aggregateStats(ctx context.Context, filter statsFilter, needs s
 	}
 
 	if needs.users {
-		if rows := q(`SELECT user_key, COALESCE(MAX((SELECT name FROM users u WHERE u.user_key = usage_daily.user_key AND u.profile = usage_daily.profile)), ''), SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cache_creation), SUM(cache_read), MAX(date) FROM usage_daily __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
+		if rows := q(`SELECT user_key, COALESCE(MAX((SELECT name FROM users u WHERE u.user_key = usage_daily.user_key AND u.profile = usage_daily.profile)), ''), SUM(input_tokens), SUM(output_tokens), SUM(requests), SUM(cache_creation), SUM(cache_read), COALESCE(MAX((SELECT NULLIF(u.last_active, '') FROM users u WHERE u.user_key = usage_daily.user_key AND u.profile = usage_daily.profile)), '') FROM usage_daily __WHERE__ GROUP BY user_key`, "", nil...); rows != nil {
 			for rows.Next() {
 				var key, name, last string
 				var ti, to, tr, cc, cr int64

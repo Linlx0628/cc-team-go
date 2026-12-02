@@ -445,15 +445,20 @@ func TestWave4OpsActions(t *testing.T) {
 	}
 	resp, raw = env.get("/api/point-usage?granularity=day&key=u-points")
 	mustStatus(t, resp, http.StatusOK)
-	var rows []map[string]any
-	if err := json.Unmarshal(raw, &rows); err != nil {
+	var body struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
 		t.Fatalf("decode point-usage: %v body=%s", err, raw)
 	}
-	if len(rows) != 1 {
+	if len(body.Rows) != 1 {
 		t.Fatalf("point-usage rows = %s", raw)
 	}
-	if fmt.Sprint(rows[0]["points"]) != "1.23" || fmt.Sprint(rows[0]["requests"]) != "3" {
-		t.Fatalf("point-usage row = %+v", rows[0])
+	if ok, _ := decodeMap(t, raw)["ok"].(bool); !ok {
+		t.Fatalf("point-usage ok = %s", raw)
+	}
+	if fmt.Sprint(body.Rows[0]["points"]) != "1.23" || fmt.Sprint(body.Rows[0]["requests"]) != "3" {
+		t.Fatalf("point-usage row = %+v", body.Rows[0])
 	}
 	resp, _ = env.get("/api/point-usage?granularity=year")
 	mustStatus(t, resp, http.StatusBadRequest)

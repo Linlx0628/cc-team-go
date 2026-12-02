@@ -371,7 +371,7 @@ func (s *Server) handlePointUsage(w http.ResponseWriter, r *http.Request) {
 		s.writeAPIError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "rows": out})
 }
 
 // ---------------------------------------------------------------------------

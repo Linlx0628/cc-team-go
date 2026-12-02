@@ -63,6 +63,9 @@ func TestStatsAggregateAndMask(t *testing.T) {
 	if u["totalInputTokens"].(float64) != 120 || u["totalOutputTokens"].(float64) != 60 {
 		t.Fatalf("user totals = %#v", u)
 	}
+	if got := u["lastActive"]; got != "2026-11-06T02:30:00.000Z" {
+		t.Fatalf("lastActive = %v, want latest event time", got)
+	}
 	daily, ok := data["daily"].(map[string]any)
 	if !ok || daily["2026-11-06"] == nil {
 		t.Fatalf("daily = %#v", data["daily"])
