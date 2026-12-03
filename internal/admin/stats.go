@@ -764,6 +764,11 @@ func (s *Server) quotaMatrix(ctx context.Context, cfg *config.Config, now time.T
 				if u == nil || u.Disabled {
 					continue
 				}
+				// 点数计费成员不参与额度池：个人额度由点数预算控制，
+				// 这里不再生成额度池单元格，避免后台显示误导性的占用比例。
+				if pointsMemberForKey(cfg, key) {
+					continue
+				}
 				limit := u.DailyTokenLimit
 				if limit <= 0 {
 					limit = userPoolLimit(pool, key)

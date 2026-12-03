@@ -306,6 +306,10 @@ func (s *Server) handleQuotaDailyOp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", fmt.Sprintf("unknown member %q", userKey))
 		return
 	}
+	if pointsMemberForKey(cfg, userKey) {
+		writeError(w, http.StatusBadRequest, "points_member_not_in_pool", "该成员为点数计费，不参与额度池的加量/重置操作")
+		return
+	}
 	date := stringField(body, "date")
 	if date == "" {
 		date = s.today()

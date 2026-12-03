@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"cc-team-go/internal/config"
 	"cc-team-go/internal/store"
 )
 
@@ -194,5 +195,64 @@ func TestStatsUserAndDateFilter(t *testing.T) {
 	}
 	if data["daily"].(map[string]any)["2026-11-05"] != nil {
 		t.Fatalf("date filter leaked older day: %#v", data["daily"])
+	}
+}
+func TestQuotaMatrixSkipsPointsMembers(t *testing.T) {
+	env := newTestEnv(t)
+	env.login()
+	limit := int64(10_000)
+	if err := env.cfg.Update(context.Background(), func(c *config.Config) error {
+		c.QuotaPools["GLM"].DailyTokenLimit = &limit
+		c.Profiles["GLM"].Users = map[string]*config.ProfileUser{
+			"jx-test":  {},
+			"jx-quota": {},
+		}
+		c.Users["jx-quota"] = &config.User{Username: "额度账号"}
+		c.PointBudgets = map[string]*config.PointBudget{
+			"jx-test": {Enabled: true, BudgetPoints: 100, Period: "month"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	seedStats(t, env.srv)
+
+	resp, raw := env.get("/api/stats")
+	mustStatus(t, resp, 200)
+	data := decodeMap(t, raw)
+	matrix, ok := data["userQuotaMatrix"].(map[string]any)
+	if !ok {
+		t.Fatalf("userQuotaMatrix missing: %v", keysOf(data))
+	}
+	inner, _ := matrix["matrix"].(map[string]any)
+	if inner["jx-quota****"] == nil {
+		t.Fatalf("quota member missing from matrix: %#v", inner)
+	}
+	if inner["jx-test****"] != nil {
+		t.Fatalf("points member must not have quota cells: %#v", inner["jx-test****"])
+	}
+}
+
+func TestQuotaDailyOpRejectsPointsMember(t *testing.T) {
+	env := newTestEnv(t)
+	csrf := env.login()
+	limit := int64(10_000)
+	if err := env.cfg.Update(context.Background(), func(c *config.Config) error {
+		c.QuotaPools["GLM"].DailyTokenLimit = &limit
+		c.PointBudgets = map[string]*config.PointBudget{
+			"jx-test": {Enabled: true, BudgetPoints: 100, Period: "month"},
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+
+	resp, raw := env.postJSON("/api/quota/daily-op", map[string]any{
+		"pool": "GLM", "user": "jx-test", "action": "bonus", "amount": 100,
+	}, csrf)
+	mustStatus(t, resp, 400)
+	body := decodeMap(t, raw)
+	if body["error"] == nil && body["code"] != "points_member_not_in_pool" {
+		t.Fatalf("unexpected error body: %#v", body)
 	}
 }

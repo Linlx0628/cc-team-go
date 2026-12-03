@@ -132,6 +132,24 @@ func TestCheckCandidatePoolQuotaExceeded(t *testing.T) {
 	}
 }
 
+func TestCheckCandidatePointsSkipsPoolQuota(t *testing.T) {
+	cfg := baseConfig()
+	cfg.PointBudgets = map[string]*config.PointBudget{
+		"jx-u1": {Enabled: true, BudgetPoints: 1000, Period: "month"},
+	}
+	eng, st := newTestEngine(t, cfg)
+	// Usage far above the team pool limit: a quota-mode member is rejected,
+	// but a points-mode member must not be constrained by the pool at all.
+	seedUsage(t, st, "glm", "jx-u1", 1200, 1200, 1200)
+	rej := eng.CheckCandidate(
+		&gateway.RequestContext{UserKey: "jx-u1", Protocol: "anthropic", Suffix: "glm", Model: "glm-5"},
+		&gateway.Candidate{Profile: cfg.Profiles["glm"], Suffix: "glm"},
+	)
+	if rej != nil {
+		t.Fatalf("points member must bypass pool quota, got %+v", rej)
+	}
+}
+
 func TestCheckCandidateProfilePointsCapped(t *testing.T) {
 	cfg := baseConfig()
 	cfg.PointBudgets = map[string]*config.PointBudget{

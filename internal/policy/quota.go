@@ -43,11 +43,11 @@ func (e *Engine) checkPoolQuota(ctx context.Context, rc *gateway.RequestContext,
 			members = []string{sfx}
 		}
 	}
-	pointsMode := e.PointsMode(rc.UserKey)
-	userQuota := int64(0)
-	if !pointsMode {
-		userQuota = userPoolQuota(pool, rc.UserKey)
+	if e.PointsMode(rc.UserKey) {
+		// 点数计费成员完全走点数预算，不再受额度池（含团队池护栏）约束。
+		return nil
 	}
+	userQuota := userPoolQuota(pool, rc.UserKey)
 	baseLimit := userQuota
 	if baseLimit <= 0 {
 		baseLimit = poolQuota(pool)
@@ -94,9 +94,7 @@ func (e *Engine) checkPoolQuota(ctx context.Context, rc *gateway.RequestContext,
 		discounted = rawUsed - used
 	}
 	source := "额度池配额"
-	if pointsMode {
-		source = "点数模式·团队池护栏"
-	} else if userQuota > 0 {
+	if userQuota > 0 {
 		source = "个人配额"
 	}
 	detail := &gateway.QuotaDetail{
@@ -108,7 +106,7 @@ func (e *Engine) checkPoolQuota(ctx context.Context, rc *gateway.RequestContext,
 		Discounted: discounted,
 		Rate:       rate,
 	}
-	msg := quotaExceededMessage(detail, poolLabel(pool, poolName), members, pointsMode, rc.UserKey)
+	msg := quotaExceededMessage(detail, poolLabel(pool, poolName), members, false, rc.UserKey)
 	return &gateway.Reject{
 		Kind:     "quota",
 		Status:   429,
