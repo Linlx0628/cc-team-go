@@ -359,15 +359,17 @@ Credit 套餐：优先按桶的绝对值加权 —— percent = (1 - Σcredit_re
 
 ### 硅基流动：官方余额接口下线了，改读控制台 walletd（现金 + 代金券）
 
-硅基流动的**官方 API Key 侧已经没有余额接口**：`GET /v1/user/info` 于 2026 年初下线（实测 HTTP 410 + code 20092），替代接口官方没公布。但控制台网页版自己走的是 `walletd` 服务（控制台的 Next.js 把 `walletd-server/*` 反代到 `https://walletd.siliconflow.cn/*`），两个接口都是活的：
+硅基流动的**官方 API Key 侧已经没有余额接口**：`GET /v1/user/info` 于 2026 年初下线（实测 HTTP 410 + code 20092），替代接口官方没公布。但控制台网页版自己走的是 `walletd` 服务；该服务的旧直连域名 `walletd.siliconflow.cn` 自 2026-12 起已无 DNS 记录，因此面板改走控制台同源反代 `https://cloud.siliconflow.cn/walletd-server/*`，两个接口仍然是活的：
 
 ```text
-GET https://walletd.siliconflow.cn/api/v1/subject/profile                       → 现金余额
-GET https://walletd.siliconflow.cn/api/v1/subject/wallets?pageSize=50&stage=3   → 代金券（stage 3 = COUPON）
+GET https://cloud.siliconflow.cn/walletd-server/api/v1/subject/profile                       → 现金余额
+GET https://cloud.siliconflow.cn/walletd-server/api/v1/subject/wallets?pageSize=50&stage=3   → 代金券（stage 3 = COUPON）
 
 cookie: __SF_auth.session-token=<控制台登录态>
 header: x-subject-id: <账号 ID>        # 缺了服务端回 400 validate error: invalid parameter: SubjectId
 ```
+
+⚠️ **旧域名不再可用**：`walletd.siliconflow.cn` 已无 DNS 解析（报 `no such host`）。新版本默认使用控制台同源反代；如果历史配置的「接入点覆盖」里残留了旧的 `https://walletd.siliconflow.cn`，现在会自动迁移到新地址，清空该字段也可以。
 
 **为什么代金券也算余额**：硅基流动的赠送额度（认证奖励、邀请奖励、充值赠金）全部落在代金券里，而代金券能直接抵扣消费 —— 站内「可用余额」= 现金 + 代金券。所以卡片第一条是合计的「可用余额」，下面每张券一条：
 

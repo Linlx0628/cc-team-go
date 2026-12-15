@@ -527,9 +527,21 @@ func parseMiniMaxTokenPlan(j map[string]any) ([]Item, error) {
 // ── 硅基流动控制台 ──────────────────────────────────────────────────────────
 
 const (
-	siliconflowWalletdBase = "https://walletd.siliconflow.cn"
+	// 控制台同源反代：旧直连域名 walletd.siliconflow.cn 自 2026-12 起已无 DNS 记录。
+	siliconflowWalletdBase = "https://cloud.siliconflow.cn/walletd-server"
 	sfWalletScale          = 1e12
 )
+
+// siliconFlowBase 返回控制台反代基地址；若配置里残留旧的 walletd 域名，
+// 自动迁移到控制台同源反代，避免继续解析一个已经下线的域名。
+func siliconFlowBase(raw string) (base string, migrated bool) {
+	b := baseOf(raw, siliconflowWalletdBase)
+	u, err := url.Parse(b)
+	if err == nil && strings.EqualFold(u.Hostname(), "walletd.siliconflow.cn") {
+		return siliconflowWalletdBase, true
+	}
+	return b, false
+}
 
 func normalizeSiliconFlowToken(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -566,7 +578,7 @@ func runSiliconFlow(ctx context.Context, s *Service, d *def, pc *config.Upstream
 	if subject == "" {
 		return queryResult{}, errors.New("未配置账号 ID（x-subject-id）")
 	}
-	base := baseOf(cred.BaseURL, siliconflowWalletdBase)
+	base, migrated := siliconFlowBase(cred.BaseURL)
 	headers := map[string]string{
 		"accept":       "*/*",
 		"content-type": "application/json",
@@ -590,14 +602,23 @@ func runSiliconFlow(ctx context.Context, s *Service, d *def, pc *config.Upstream
 	}
 
 	wallets, werr := s.httpJSON(ctx, "GET", base+"/api/v1/subject/wallets?pageSize=50&stage=3", headers, "", env.timeoutMS)
-	items, warnings := parseSiliconFlowConsole(prof.JSON, nil, env.now)
-	if werr == nil && wallets.OK {
-		items, warnings = parseSiliconFlowConsole(prof.JSON, wallets.JSON, env.now)
-	} else if werr != nil {
-		warnings = append(warnings, "代金券查询失败："+reasonText(werr, cred))
-	} else {
-		warnings = append(warnings, "代金券查询失败："+reasonText(apiError(wallets, ""), cred))
+	warnings := []string{}
+	if migrated {
+		warnings = append(warnings, "旧的接入点 walletd.siliconflow.cn 已停用，已自动改用控制台同源反代 cloud.siliconflow.cn/walletd-server")
 	}
+	var items []Item
+	var parseWarnings []string
+	if werr == nil && wallets.OK {
+		items, parseWarnings = parseSiliconFlowConsole(prof.JSON, wallets.JSON, env.now)
+	} else {
+		items, parseWarnings = parseSiliconFlowConsole(prof.JSON, nil, env.now)
+		if werr != nil {
+			warnings = append(warnings, "代金券查询失败："+reasonText(werr, cred))
+		} else {
+			warnings = append(warnings, "代金券查询失败："+reasonText(apiError(wallets, ""), cred))
+		}
+	}
+	warnings = append(warnings, parseWarnings...)
 	return queryResult{Items: items, Warnings: warnings}, nil
 }
 

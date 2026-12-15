@@ -206,7 +206,7 @@ var providerDefs = []*def{
 		DefaultKeySource: "inline", Experimental: true, Bucket: bucketBalance,
 		ConsoleURL: "https://cloud.siliconflow.cn/me/expensebill",
 		DocsURL:    "https://docs.siliconflow.cn/cn/api-reference/userinfo/get-user-info",
-		Note:       "读控制台 walletd 接口：/api/v1/subject/profile 取现金余额，/api/v1/subject/wallets 取代金券。需要会话令牌 + 账号 ID。",
+		Note:       "读控制台同源反代 /walletd-server 的接口：/api/v1/subject/profile 取现金余额，/api/v1/subject/wallets 取代金券。需要会话令牌 + 账号 ID。旧域名 walletd.siliconflow.cn 已停用（无 DNS）。",
 		Run:        runSiliconFlow,
 	},
 	{
