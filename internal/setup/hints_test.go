@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -353,6 +354,35 @@ func TestBuildCodexCatalog_JSONShape(t *testing.T) {
 	}
 	if catalog.JSON != "{\n  \"models\": [\n"+codexCatalogEntryJSON(entry, 0)+"\n  ]\n}" {
 		t.Errorf("catalog JSON framing changed:\n%s", catalog.JSON)
+	}
+}
+
+func TestBuildCodexCatalog_ReasoningLevels(t *testing.T) {
+	catalog := BuildCodexCatalog(fixtureConfig(), anthropicMember(keyAlice))
+	var doc struct {
+		Models []struct {
+			Default string `json:"default_reasoning_level"`
+			Levels  []struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(catalog.JSON), &doc); err != nil {
+		t.Fatalf("catalog JSON is not valid: %v", err)
+	}
+	if len(doc.Models) != 1 {
+		t.Fatalf("models = %d, want 1", len(doc.Models))
+	}
+	if doc.Models[0].Default != "high" {
+		t.Errorf("default_reasoning_level = %q, want high", doc.Models[0].Default)
+	}
+	got := make([]string, 0, len(doc.Models[0].Levels))
+	for _, l := range doc.Models[0].Levels {
+		got = append(got, l.Effort)
+	}
+	want := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
+	if !slices.Equal(got, want) {
+		t.Errorf("supported_reasoning_levels = %v, want %v", got, want)
 	}
 }
 
