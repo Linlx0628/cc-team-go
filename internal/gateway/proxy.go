@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"cc-team-go/internal/biztime"
 	"cc-team-go/internal/config"
 	"cc-team-go/internal/httpzip"
 )
@@ -165,7 +166,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 		}()
 	}
 
-	candidates := g.buildCandidates(cfg, rc, ib, pointsMode)
+	candidates, skipped := g.buildCandidates(cfg, rc, ib, pointsMode)
 	// A member's manually selected profile ("请求方案") is an explicit override
 	// of automatic group scheduling. Only points-mode members with self-select
 	// enabled may pin a profile; an unusable selection must NOT silently fall
@@ -195,7 +196,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request, ib inbound
 	}
 	if len(candidates) == 0 {
 		if rc.IsDefaultEntry {
-			writeProtocolRateLimit(w, rc.Protocol, "no_usable_profile", "当前方案组里暂时没有可用的方案，请稍后重试或联系管理员。", 60)
+			g.writeNoUsableProfile(w, rc, pointsMode, skipped)
 		} else {
 			writeForbidden(w, rc.Protocol, "当前方案不可用，请联系管理员。")
 		}
@@ -946,6 +947,73 @@ func upstreamURLFor(p *config.Profile, rc *proxyRequest) (string, error) {
 func (g *Gateway) superUser(cfg *config.Config, apiKey, userKey string) bool {
 	gu := globalUser(cfg, apiKey, userKey)
 	return gu != nil && gu.SuperUser && !gu.Disabled
+}
+
+// writeNoUsableProfile turns an empty default-entry candidate list into an
+// actionable response. Historically every empty list was reported as a
+// generic 429 "no_usable_profile", which made a schedule/access/points
+// mismatch look like an exhausted quota. Keep the same retryable status for
+// transient rate-limit/breaker cases, but tell the caller which class of
+// problem it is and log the per-profile skips for administrators.
+func (g *Gateway) writeNoUsableProfile(w http.ResponseWriter, rc *proxyRequest, pointsMode bool, skipped []candidateSkip) {
+	hasRateLimit, hasBreaker, hasPoints, hasAccess, hasProtocol := false, false, false, false, false
+	var earliest time.Time
+	for _, s := range skipped {
+		switch s.Reason {
+		case "rate_limit":
+			hasRateLimit = true
+			if !s.ResumeAt.IsZero() && (earliest.IsZero() || s.ResumeAt.Before(earliest)) {
+				earliest = s.ResumeAt
+			}
+		case "breaker":
+			hasBreaker = true
+		case "points":
+			hasPoints = true
+		case "access":
+			hasAccess = true
+		case "protocol":
+			hasProtocol = true
+		}
+	}
+	g.logger().Warn("gateway no usable profile",
+		"user", rc.UserKey, "protocol", rc.Protocol, "group", rc.Group,
+		"group_source", rc.GroupSource, "points_mode", pointsMode, "skipped", skipped)
+	switch {
+	case hasRateLimit || hasBreaker:
+		msg := "当前方案组里可用的方案暂时都在限流或熔断中，请稍后重试。"
+		if hasRateLimit && !earliest.IsZero() {
+			msg = fmt.Sprintf("当前方案组里可用的方案都被上游限流，最早 %s 恢复；这不是你的额度池已用完。", earliest.In(biztime.Location).Format("2006-01-02 15:04"))
+		} else if hasBreaker {
+			msg = "当前方案组里可用的方案暂时都被熔断，请稍后重试。"
+		}
+		ra := 60
+		if !earliest.IsZero() {
+			ra = secondsUntil(earliest, g.now())
+			if ra < 1 {
+				ra = 60
+			}
+		}
+		writeProtocolRateLimit(w, rc.Protocol, "rate_limit_exceeded", msg, ra)
+	case hasPoints:
+		writeProtocolUnavailable(w, rc.Protocol, http.StatusForbidden, "no_usable_profile", "当前方案组里没有开通点数计费的方案，请更换方案或联系管理员。")
+	case hasAccess:
+		writeProtocolUnavailable(w, rc.Protocol, http.StatusForbidden, "no_usable_profile", "当前方案组里没有分配给你可用的方案，请联系管理员。")
+	case hasProtocol:
+		writeProtocolUnavailable(w, rc.Protocol, http.StatusForbidden, "no_usable_profile", "当前接口没有可用的方案（协议不匹配），请联系管理员。")
+	default:
+		writeProtocolRateLimit(w, rc.Protocol, "no_usable_profile", "当前方案组里暂时没有可用的方案，请稍后重试或联系管理员。", 60)
+	}
+}
+
+// writeProtocolUnavailable mirrors the legacy flat error shape used for
+// no_usable_profile on Anthropic endpoints; Responses endpoints get the
+// standard OpenAI error envelope.
+func writeProtocolUnavailable(w http.ResponseWriter, protocol config.Protocol, status int, code, message string) {
+	if protocol == config.ProtocolResponses {
+		sendOpenAIError(w, status, code, message, nil)
+		return
+	}
+	writeJSON(w, status, map[string]any{"error": message, "type": code})
 }
 
 func writeProtocolRateLimit(w http.ResponseWriter, protocol config.Protocol, code, message string, retryAfter int) {

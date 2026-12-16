@@ -289,15 +289,25 @@ func (g *Gateway) resolveProfile(w http.ResponseWriter, cfg *config.Config, ib i
 	}
 }
 
+// candidateSkip records why a profile in the effective group was not offered
+// to a request. It is used only for the empty-candidate error/log path and
+// never affects routing.
+type candidateSkip struct {
+	Name     string
+	Reason   string
+	Detail   string
+	ResumeAt time.Time
+}
+
 // buildCandidates returns the ordered candidate list for the request.
-func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbound, pointsMode bool) []Candidate {
+func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbound, pointsMode bool) ([]Candidate, []candidateSkip) {
 	if !ib.IsDefaultEntry && ib.Suffix != "" {
 		rc.Group = ""
 		rc.GroupSource = "suffix"
 		if rc.Profile == nil {
-			return nil
+			return nil, nil
 		}
-		return []Candidate{{Profile: rc.Profile, Suffix: rc.Profile.Suffix}}
+		return []Candidate{{Profile: rc.Profile, Suffix: rc.Profile.Suffix}}, nil
 	}
 	protocol := rc.Protocol
 	group, source := schedule.Resolve(cfg, protocol, g.now())
@@ -310,6 +320,7 @@ func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbou
 	now := g.now()
 	seen := make(map[string]bool, len(members))
 	out := make([]Candidate, 0, len(members))
+	var skipped []candidateSkip
 	for _, name := range members {
 		if seen[name] {
 			continue
@@ -317,18 +328,23 @@ func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbou
 		seen[name] = true
 		p := cfg.Profiles[name]
 		if p == nil || p.Protocol != protocol {
+			skipped = append(skipped, candidateSkip{Name: name, Reason: "protocol"})
 			continue
 		}
 		if pointsMode && !p.PointsEligible {
+			skipped = append(skipped, candidateSkip{Name: p.Name, Reason: "points"})
 			continue
 		}
-		if _, limited := g.profileRateLimited(p.Name, now); limited {
+		if ok, why := g.canUseProfile(cfg, p, rc, rc.APIKey); !ok {
+			skipped = append(skipped, candidateSkip{Name: p.Name, Reason: "access", Detail: why})
+			continue
+		}
+		if resume, limited := g.profileRateLimited(p.Name, now); limited {
+			skipped = append(skipped, candidateSkip{Name: p.Name, Reason: "rate_limit", ResumeAt: resume})
 			continue
 		}
 		if !g.breakerAvailable(p.Name, now) {
-			continue
-		}
-		if ok, _ := g.canUseProfile(cfg, p, rc, rc.APIKey); !ok {
+			skipped = append(skipped, candidateSkip{Name: p.Name, Reason: "breaker"})
 			continue
 		}
 		out = append(out, Candidate{Profile: p, Suffix: p.Suffix})
@@ -342,7 +358,7 @@ func (g *Gateway) buildCandidates(cfg *config.Config, rc *proxyRequest, ib inbou
 			return si < sj
 		})
 	}
-	return out
+	return out, skipped
 }
 
 // routeHeadName returns the first profile of the effective group (the sticky
