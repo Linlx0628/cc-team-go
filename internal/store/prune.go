@@ -99,6 +99,7 @@ func (s *Store) pruneTx(ctx context.Context, tx *sql.Tx, now time.Time, stats *P
 		// 90 days
 		{"usage_session", "DELETE FROM usage_session WHERE date < ?", []any{sessionDate}},
 		{"point_requests", "DELETE FROM point_requests WHERE day < ?", []any{sessionDate}},
+		{"request_logs", "DELETE FROM request_logs WHERE day < ?", []any{sessionDate}},
 	}
 	for _, d := range deletions {
 		res, err := tx.ExecContext(ctx, s.rebind(d.query), d.args...)

@@ -200,6 +200,7 @@ func (g *Gateway) recordUsage(rc *proxyRequest, cand Candidate, counts usageCoun
 		WeightedTokens:      res.Weighted,
 		PointsMode:          sel.PointsMode(rc.UserKey),
 		DurationMs:          requestDurationMs(rc.Start, now),
+		ReasoningEffort:     rc.meta.ReasoningEffort,
 	}
 	if ev.Session == "" {
 		ev.Session = "nosession"

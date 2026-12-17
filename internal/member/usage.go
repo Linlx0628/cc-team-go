@@ -63,6 +63,15 @@ func (s *Server) handleMyUsage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_range", "日期格式应为 YYYY-MM-DD")
 		return
 	}
+	// The personal requests UI sends a single ?date=; accept it as a one-day
+	// range when explicit start/end are absent.
+	if day := strings.TrimSpace(q.Get("date")); day != "" && q.Get("start") == "" && q.Get("end") == "" {
+		if _, err := biztime.ParseDate(day); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_range", "日期格式应为 YYYY-MM-DD")
+			return
+		}
+		start, end = day, day
+	}
 	payload := map[string]any{
 		"username":     m.Name,
 		"section":      section,
@@ -589,9 +598,8 @@ func (s *Server) ratesPayload(cfg *config.Config, profiles []*config.Profile) []
 // --- requests -------------------------------------------------------------
 
 func (s *Server) requestsPayload(ctx context.Context, payload map[string]any, cfg *config.Config, m *memberSession, profiles []*config.Profile, start, end string, limit int, beforeID int64) {
-	enabled := pointsMode(cfg, m.Key)
 	suffixes := suffixesOf(profiles)
-	rows, err := s.listPointRequests(ctx, m.Key, suffixes, start, end, beforeID, limit)
+	rows, err := s.listRequestLogs(ctx, m.Key, suffixes, start, end, beforeID, limit)
 	if err != nil {
 		payload["error"] = "读取请求明细失败"
 		return
@@ -604,13 +612,13 @@ func (s *Server) requestsPayload(ctx context.Context, payload map[string]any, cf
 	if hasMore && len(rows) > 0 {
 		nextBeforeID = rows[len(rows)-1].ID
 	}
-	total, err := s.countPointRequests(ctx, m.Key, suffixes, start, end)
+	total, err := s.countRequestLogs(ctx, m.Key, suffixes, start, end)
 	if err != nil {
 		total = 0
 	}
-	billing, _, err := s.pointRequestTotals(ctx, m.Key, suffixes, start, end)
+	billing, _, inputTotal, outputTotal, err := s.requestLogTotals(ctx, m.Key, suffixes, start, end)
 	if err != nil {
-		billing = 0
+		billing, inputTotal, outputTotal = 0, 0, 0
 	}
 	// Resolve profile display names once.
 	names := map[string]string{}
@@ -627,26 +635,24 @@ func (s *Server) requestsPayload(ctx context.Context, payload map[string]any, cf
 		}
 		items = append(items, row)
 	}
-	if !enabled {
-		payload["requests"] = map[string]any{
-			"enabled":       false,
-			"items":         []any{},
-			"hasMore":       false,
-			"total":         0,
-			"nextBeforeId":  nil,
-			"summary":       map[string]any{"points": 0.0, "billingWeightedTokens": 0, "requests": 0},
-			"range":         map[string]string{"start": start, "end": end},
-			"retentionDays": 90,
-		}
-		return
+	billingMode := "quota"
+	if pointsMode(cfg, m.Key) {
+		billingMode = "points"
 	}
 	payload["requests"] = map[string]any{
-		"enabled":       true,
-		"items":         items,
-		"hasMore":       hasMore,
-		"total":         total,
-		"nextBeforeId":  nextBeforeID,
-		"summary":       map[string]any{"points": round2(points.FromBilling(billing)), "billingWeightedTokens": billing, "requests": total},
+		"enabled":      true,
+		"billingMode":  billingMode,
+		"items":        items,
+		"hasMore":      hasMore,
+		"total":        total,
+		"nextBeforeId": nextBeforeID,
+		"summary": map[string]any{
+			"points":                round2(points.FromBilling(billing)),
+			"billingWeightedTokens": billing,
+			"requests":              total,
+			"inputTokens":           inputTotal,
+			"outputTokens":          outputTotal,
+		},
 		"range":         map[string]string{"start": start, "end": end},
 		"retentionDays": 90,
 	}
@@ -671,6 +677,13 @@ func (s *Server) handleMyUsageRequests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		writeError(w, http.StatusBadRequest, "invalid_range", "日期格式应为 YYYY-MM-DD")
 		return
+	}
+	if day := strings.TrimSpace(q.Get("date")); day != "" && q.Get("start") == "" && q.Get("end") == "" {
+		if _, err := biztime.ParseDate(day); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_range", "日期格式应为 YYYY-MM-DD")
+			return
+		}
+		start, end = day, day
 	}
 	limit, beforeID := parsePageParams(q)
 	payload := map[string]any{}

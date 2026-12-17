@@ -161,12 +161,20 @@ func exec(t *testing.T, sqlDB *sql.DB, query string, args ...any) {
 
 func seedPointRequest(t *testing.T, e *testEnv, key, day, model string, billing int64) {
 	t.Helper()
+	now := time.Now().UnixMilli()
 	exec(t, e.sqlDB, `INSERT INTO point_requests
 		(user_key, day, created_at, profile, model, protocol, client, input_tokens, output_tokens,
-		 cache_read_tokens, cache_creation_tokens, weighted_tokens, billing_weighted_tokens, point_rate, turn_kind)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		key, day, time.Now().UnixMilli(), "p1", model, "anthropic", "claude-cli",
-		1000, 500, 0, 0, 1500, billing, 1.0, "user")
+		 cache_read_tokens, cache_creation_tokens, weighted_tokens, billing_weighted_tokens, point_rate, turn_kind, duration_ms, reasoning_effort)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		key, day, now, "p1", model, "anthropic", "claude-cli",
+		1000, 500, 0, 0, 1500, billing, 1.0, "user", 120, "high")
+	exec(t, e.sqlDB, `INSERT INTO request_logs
+		(user_key, day, created_at, profile, model, protocol, client, turn_kind, points_mode, reasoning_effort,
+		 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, weighted_tokens,
+		 billing_weighted_tokens, point_rate, duration_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		key, day, now, "p1", model, "anthropic", "claude-cli", "user", 1, "high",
+		1000, 500, 0, 0, 1500, billing, 1.0, 120)
 }
 
 func TestAuthFailures(t *testing.T) {
@@ -237,11 +245,11 @@ func TestMyUsageSections(t *testing.T) {
 		}
 	}
 
-	// requests section: disabled without a point budget, populated with one.
+	// requests section: available in both billing modes (unified request_logs).
 	if rec, body := e.do(t, http.MethodGet, "/api/my-usage?section=requests", keyAlice, nil); rec.Code != http.StatusOK {
 		t.Fatalf("requests: got %d", rec.Code)
-	} else if reqs, _ := body["requests"].(map[string]any); reqs["enabled"] != false {
-		t.Fatalf("requests should be disabled: %v", reqs)
+	} else if reqs, _ := body["requests"].(map[string]any); reqs["enabled"] != true || reqs["billingMode"] != "quota" {
+		t.Fatalf("quota requests should be enabled in quota mode: %v", reqs)
 	}
 
 	sections := []string{"sessions", "leaderboard", "review", "notify", "agent"}
@@ -638,3 +646,65 @@ func TestActivityAndProductionPlaceholders(t *testing.T) {
 // itoa is a tiny strconv.Itoa replacement so the tests keep the import list
 // identical to the package under test.
 func itoa(v int64) string { return intToString(v) }
+
+func TestQuotaMemberRequestLogsIncludeReasoningEffort(t *testing.T) {
+	e := newTestEnv(t, nil)
+	day := todayDate()
+	tomorrow := time.Now().In(time.FixedZone("CST", 8*3600)).AddDate(0, 0, 1).Format("2006-01-02")
+	insert := `INSERT INTO request_logs
+		(user_key, day, created_at, profile, model, protocol, client, turn_kind, points_mode, reasoning_effort,
+		 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, weighted_tokens,
+		 billing_weighted_tokens, point_rate, duration_ms)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	now := time.Now().UnixMilli()
+	exec(t, e.sqlDB, insert, keyAlice, day, now, "p1", "glm-5", "anthropic", "claude-cli", "user", 0, "xhigh",
+		700, 300, 50, 0, 1050, 0, 0, 888)
+	exec(t, e.sqlDB, insert, keyAlice, tomorrow, now+1, "p1", "glm-5", "responses", "codex", "main", 0, "max",
+		10, 5, 0, 0, 15, 0, 0, 100)
+
+	rec, body := e.do(t, http.MethodGet, "/api/my-usage/requests?date="+day, keyAlice, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("quota requests: %d %v", rec.Code, body)
+	}
+	if body["enabled"] != true || body["billingMode"] != "quota" {
+		t.Fatalf("quota mode: %v", body)
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("date-filtered items = %d, want 1", len(items))
+	}
+	first := items[0].(map[string]any)
+	if first["reasoningEffort"] != "xhigh" || first["pointsMode"] != false {
+		t.Fatalf("item effort/mode: %v", first)
+	}
+	if first["inputTokens"].(float64) != 700 || first["outputTokens"].(float64) != 300 {
+		t.Fatalf("item tokens: %v", first)
+	}
+	summary, _ := body["summary"].(map[string]any)
+	if summary["requests"].(float64) != 1 || summary["inputTokens"].(float64) != 700 || summary["outputTokens"].(float64) != 300 {
+		t.Fatalf("summary: %v", summary)
+	}
+
+	// The section endpoint shares the same date filter and data source.
+	rec, body = e.do(t, http.MethodGet, "/api/my-usage?section=requests&date="+day, keyAlice, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("quota requests section: %d %v", rec.Code, body)
+	}
+	if reqs, _ := body["requests"].(map[string]any); reqs["billingMode"] != "quota" || len(reqs["items"].([]any)) != 1 {
+		t.Fatalf("quota requests section: %v", reqs)
+	}
+
+	// The next day picks up the second row only.
+	rec, body = e.do(t, http.MethodGet, "/api/my-usage/requests?date="+tomorrow, keyAlice, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tomorrow: %d %v", rec.Code, body)
+	}
+	if items, _ := body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["reasoningEffort"] != "max" {
+		t.Fatalf("tomorrow items: %v", items)
+	}
+
+	rec, _ = e.do(t, http.MethodGet, "/api/my-usage/requests?date=bad-date", keyAlice, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad date status = %d", rec.Code)
+	}
+}

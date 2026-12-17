@@ -17,7 +17,9 @@ import (
 // The store keeps DB and Dialect exported for exactly this purpose; queries are
 // written with '?' placeholders and rebound per dialect.
 
-// --- point requests (my-usage/requests) -----------------------------------
+// --- request logs (my-usage/requests) ------------------------------------
+// request_logs holds one row per successful gateway request for both points
+// and quota-pool billing. point_requests remains the points billing ledger.
 
 type pointRequestRow struct {
 	ID                    int64   `json:"id"`
@@ -38,9 +40,11 @@ type pointRequestRow struct {
 	PointRate             float64 `json:"pointRate"`
 	Points                float64 `json:"points"`
 	DurationMs            int64   `json:"durationMs"`
+	ReasoningEffort       string  `json:"reasoningEffort"`
+	PointsMode            bool    `json:"pointsMode"`
 }
 
-func (s *Server) pointRequestFilters(userKey string, profiles []string, start, end string, beforeID int64) (string, []any) {
+func (s *Server) requestLogFilters(userKey string, profiles []string, start, end string, beforeID int64) (string, []any) {
 	conds := []string{"user_key = ?"}
 	args := []any{userKey}
 	if start != "" {
@@ -64,14 +68,15 @@ func (s *Server) pointRequestFilters(userKey string, profiles []string, start, e
 	return strings.Join(conds, " AND "), args
 }
 
-// listPointRequests returns up to limit+1 rows so the caller can detect
-// whether another page exists.
-func (s *Server) listPointRequests(ctx context.Context, userKey string, profiles []string, start, end string, beforeID int64, limit int) ([]pointRequestRow, error) {
-	where, args := s.pointRequestFilters(userKey, profiles, start, end, beforeID)
+// listRequestLogs returns up to limit+1 rows so the caller can detect whether
+// another page exists.
+func (s *Server) listRequestLogs(ctx context.Context, userKey string, profiles []string, start, end string, beforeID int64, limit int) ([]pointRequestRow, error) {
+	where, args := s.requestLogFilters(userKey, profiles, start, end, beforeID)
 	q := `SELECT id, day, created_at, profile, COALESCE(model,''), COALESCE(protocol,''), COALESCE(client,''),
-		COALESCE(turn_kind,''), input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+		COALESCE(turn_kind,''), points_mode, COALESCE(reasoning_effort,''),
+		input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
 		weighted_tokens, billing_weighted_tokens, point_rate, duration_ms
-		FROM point_requests WHERE ` + where + ` ORDER BY id DESC LIMIT ?`
+		FROM request_logs WHERE ` + where + ` ORDER BY id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := s.st.DB.QueryContext(ctx, s.rebind(q), args...)
 	if err != nil {
@@ -82,32 +87,36 @@ func (s *Server) listPointRequests(ctx context.Context, userKey string, profiles
 	for rows.Next() {
 		var r pointRequestRow
 		var created int64
+		var pointsMode int
 		if err := rows.Scan(&r.ID, &r.Day, &created, &r.Profile, &r.Model, &r.Protocol, &r.Client,
-			&r.TurnKind, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens,
+			&r.TurnKind, &pointsMode, &r.ReasoningEffort,
+			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens,
 			&r.WeightedTokens, &r.BillingWeightedTokens, &r.PointRate, &r.DurationMs); err != nil {
 			return nil, err
 		}
 		r.At = isoMillis(time.UnixMilli(created))
 		r.Points = round2(points.FromBilling(r.BillingWeightedTokens))
+		r.PointsMode = pointsMode != 0
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
 
-func (s *Server) countPointRequests(ctx context.Context, userKey string, profiles []string, start, end string) (int64, error) {
-	where, args := s.pointRequestFilters(userKey, profiles, start, end, 0)
-	q := `SELECT COUNT(*) FROM point_requests WHERE ` + where
+func (s *Server) countRequestLogs(ctx context.Context, userKey string, profiles []string, start, end string) (int64, error) {
+	where, args := s.requestLogFilters(userKey, profiles, start, end, 0)
+	q := `SELECT COUNT(*) FROM request_logs WHERE ` + where
 	var n int64
 	err := s.st.DB.QueryRowContext(ctx, s.rebind(q), args...).Scan(&n)
 	return n, err
 }
 
-func (s *Server) pointRequestTotals(ctx context.Context, userKey string, profiles []string, start, end string) (int64, int64, error) {
-	where, args := s.pointRequestFilters(userKey, profiles, start, end, 0)
-	q := `SELECT COALESCE(SUM(billing_weighted_tokens),0), COALESCE(SUM(weighted_tokens),0) FROM point_requests WHERE ` + where
-	var billing, weighted int64
-	err := s.st.DB.QueryRowContext(ctx, s.rebind(q), args...).Scan(&billing, &weighted)
-	return billing, weighted, err
+func (s *Server) requestLogTotals(ctx context.Context, userKey string, profiles []string, start, end string) (billing, weighted, input, output int64, err error) {
+	where, args := s.requestLogFilters(userKey, profiles, start, end, 0)
+	q := `SELECT COALESCE(SUM(billing_weighted_tokens),0), COALESCE(SUM(weighted_tokens),0),
+		COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0)
+		FROM request_logs WHERE ` + where
+	err = s.st.DB.QueryRowContext(ctx, s.rebind(q), args...).Scan(&billing, &weighted, &input, &output)
+	return
 }
 
 // --- quota requests -------------------------------------------------------

@@ -59,6 +59,7 @@ type UsageEvent struct {
 	PointRate             float64
 	PointsMode            bool
 	DurationMs            int64
+	ReasoningEffort       string
 }
 
 // Candidate is one eligible upstream profile for the current request.

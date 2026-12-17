@@ -37,6 +37,13 @@ func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) e
 		CacheRead:             ev.CacheReadTokens,
 		WeightedTokens:        ev.WeightedTokens,
 		BillingWeightedTokens: ev.BillingWeightedTokens,
+		Protocol:              ev.Protocol,
+		TurnKind:              ev.TurnKind,
+		PointsMode:            ev.PointsMode,
+		PointRate:             ev.PointRate,
+		DurationMs:            ev.DurationMs,
+		ReasoningEffort:       ev.ReasoningEffort,
+		LogRequest:            true,
 	}
 	r.st.RecordAsync(ctx, use)
 
@@ -58,6 +65,7 @@ func (r usageRecorder) RecordUsage(ctx context.Context, ev gateway.UsageEvent) e
 			PointRate:             ev.PointRate,
 			TurnKind:              ev.TurnKind,
 			DurationMs:            ev.DurationMs,
+			ReasoningEffort:       ev.ReasoningEffort,
 		}
 		r.st.RecordPointAsync(ctx, rec)
 	}

@@ -28,6 +28,17 @@ type UsageEvent struct {
 	Project string
 	Session string
 
+	// Per-request metadata used by the unified request_logs history.
+	Protocol        string
+	TurnKind        string
+	PointsMode      bool
+	PointRate       float64
+	DurationMs      int64
+	ReasoningEffort string
+	// LogRequest marks an event originating from a real gateway request; only
+	// those events append to request_logs (tests/imports leave it false).
+	LogRequest bool
+
 	// At is the request completion time. FirstSeen/LastSeen default to At.
 	At        time.Time
 	FirstSeen time.Time
@@ -110,6 +121,10 @@ func (s *Store) writeBatch(ctx context.Context, usage []UsageEvent, points []Poi
 		return err
 	}
 	if err := s.writeProjectUsage(wctx, tx, usage); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := s.writeRequestLogs(wctx, tx, usage); err != nil {
 		_ = tx.Rollback()
 		return err
 	}

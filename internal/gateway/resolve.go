@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,15 @@ type bodyInfo struct {
 	Messages       []json.RawMessage `json:"messages"`
 	Input          json.RawMessage   `json:"input"`
 	Instructions   json.RawMessage   `json:"instructions"`
+
+	// Reasoning effort is read from every protocol's shape (Chat
+	// reasoning_effort, Responses reasoning.effort, Anthropic
+	// output_config.effort, and thinking as a fallback).
+	ReasoningEffort string          `json:"reasoning_effort"`
+	Effort          string          `json:"effort"`
+	Reasoning       json.RawMessage `json:"reasoning"`
+	OutputConfig    json.RawMessage `json:"output_config"`
+	Thinking        json.RawMessage `json:"thinking"`
 }
 
 // proxyRequest is the per-request working state.
@@ -72,7 +82,66 @@ func parseBodyInfo(body []byte) (bodyInfo, error) {
 	if err := json.Unmarshal(body, &bi); err != nil {
 		return bodyInfo{}, err
 	}
+	bi.ReasoningEffort = resolveReasoningEffort(&bi)
 	return bi, nil
+}
+
+func normalizeEffort(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if len(v) > 64 {
+		v = v[:64]
+	}
+	return v
+}
+
+func effortFromObject(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var obj struct {
+		Effort string `json:"effort"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return ""
+	}
+	return obj.Effort
+}
+
+// resolveReasoningEffort returns the effort the client asked for, without
+// applying any upstream clamping. Named levels take precedence; an Anthropic
+// thinking budget is shown as "budget:<tokens>" when no named level exists.
+func resolveReasoningEffort(bi *bodyInfo) string {
+	for _, v := range []string{
+		bi.ReasoningEffort,
+		effortFromObject(bi.Reasoning),
+		effortFromObject(bi.OutputConfig),
+		bi.Effort,
+	} {
+		if s := normalizeEffort(v); s != "" {
+			return s
+		}
+	}
+	if len(bi.Thinking) == 0 {
+		return ""
+	}
+	var th struct {
+		Type         string `json:"type"`
+		BudgetTokens int64  `json:"budget_tokens"`
+	}
+	if err := json.Unmarshal(bi.Thinking, &th); err != nil {
+		return ""
+	}
+	typ := normalizeEffort(th.Type)
+	if typ == "disabled" || typ == "off" || typ == "none" {
+		return ""
+	}
+	if th.BudgetTokens > 0 {
+		return "budget:" + strconv.FormatInt(th.BudgetTokens, 10)
+	}
+	if typ == "" {
+		return ""
+	}
+	return typ
 }
 
 func setBodyModel(body []byte, model string) ([]byte, error) {

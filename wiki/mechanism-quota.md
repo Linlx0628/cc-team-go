@@ -179,7 +179,12 @@ usedPoints    = round(usedWeighted / 10,000)   // 只用于展示
 - 从启用后开始累计，**不回溯**启用前的历史；停用后已有行保留，便于回看。
 - 查询：`GET /api/point-usage?granularity=day|week|month&key=<完整Key>&from=YYYY-MM-DD&to=YYYY-MM-DD&limit=400`（管理员鉴权；不传 `key` 返回全部成员）。返回 `points` 已按 10,000 折算。
 - 这张表同时服务统计与**点数预算判定**：`checkPointBudget` 只聚合 `point_usage` 的 day 桶，避免把“非点数用户 billing=weighted”的历史额度池用量算进点数。`usage_daily` 仍只负责额度池判定。
-- 另有一张逐请求凭证表 `point_requests`：每个成功请求一条，字段只含方案、模型、输入/输出/缓存、额度池计权、点数计权、点数倍率和完成时间，不含 prompt/响应正文。它只用于成员核对“这次扣了多少点”，不参与预算判定；按 `id` 自增游标分页，90 天自动清理，单条写入与 `point_usage` 在同一个事务里完成，崩溃不会出现“汇总加了、明细没加”的半条账。
+- 逐请求数据分两张表，均**不含 prompt / 响应正文**，均保留 **90 天**，均不参与预算判定：
+  - `point_requests`：点数计费的扣点凭证，每个成功点数请求一条。字段含方案、模型、协议、客户端、输入/输出/缓存、额度池计权、点数计权、点数倍率、耗时和请求的思考档位；仍供「用量分析」的点数 Top 排行等点数统计使用。按 `id` 自增游标分页。
+  - `request_logs`：**点数计费与额度池计费共用**的成员请求明细表，每个成功请求一条（`points_mode` 区分 1=点数、0=额度池）。字段含用户、日期、完成时间、方案、模型、协议、客户端、类型、计费模式、思考档位、输入/输出/缓存、额度池计权、点数计权、点数倍率、耗时；**不含**项目、会话和正文。成员「请求明细」只读这张表，不读 `point_requests`。
+  - `request_logs` 与 `usage_daily` / `usage_daily_hourly` 等用量汇总在同一个写入批次、同一个事务里落库（额度计费成功请求因此不会出现“汇总加了、明细没加”）；点数扣点另由 `point_requests` 异步队列写入，与 `point_usage` 的三周期汇总一起落库。
+  - 迁移 `0007_request_logs` 建表后，会把迁移时已有的 `point_requests` 行回灌为 `request_logs`（`points_mode=1`，`reasoning_effort` 为空）；升级前从未记录的额度池请求无法回补。
+  - 查询接口 `GET /api/my-usage/requests?date=YYYY-MM-DD&profile=…&limit=…&beforeId=…` 返回 `enabled: true`、`billingMode: points|quota`、`items`、`total`、`hasMore`、`summary`；汇总的输入/输出 Token 来自当前查询区间的 `request_logs` 求和（不含缓存），点数模式另含扣点与计费计权。
 
 ### 方案级点数上限（可选）
 
