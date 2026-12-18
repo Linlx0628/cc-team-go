@@ -255,6 +255,27 @@ func (s *Server) buildOverview(ctx context.Context, payload map[string]any, cfg 
 	payload["hourly"] = usage.Hourly
 	payload["cache"] = map[string]any{"cacheRead": cacheRead, "cacheWrite": cacheWrite, "hitRate": hitRate}
 	payload["quota"] = qs
+	payload["trendRange"] = map[string]string{"start": start, "end": end}
+	// The overview chart is labelled "最近 30 天每日总 Token", but the KPI/cache
+	// numbers above intentionally follow the selected range (default: today only).
+	// When the range is a single day the trend would collapse to one bar, so
+	// widen just the chart series to the 30 days ending on that day.
+	if start == end {
+		if day, err := biztime.ParseDate(start); err == nil {
+			trendStart := biztime.Date(day.AddDate(0, 0, -29))
+			if wide, err := s.st.PersonalUsage(ctx, store.PersonalUsageQuery{
+				UserKey:  m.Key,
+				Profiles: suffixesOf(profiles),
+				From:     trendStart,
+				To:       end,
+			}); err != nil {
+				s.log.Warn("personal usage trend", "error", err)
+			} else {
+				payload["trend"] = wide.Trend
+				payload["trendRange"] = map[string]string{"start": trendStart, "end": end}
+			}
+		}
+	}
 	if notices := s.quotaNotices(ctx, cfg, m, qs); len(notices) > 0 {
 		payload["quotaNotice"] = notices
 	}
