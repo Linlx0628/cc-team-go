@@ -410,18 +410,36 @@ type sessionRow struct {
 	Tokens       int64   `json:"tokens"`
 }
 
+// memberUsageKeys expands the authenticated member key into every user_key
+// form that may hold this member's usage rows: the key itself plus the legacy
+// 12-char stub the gateway writes when the presented API key is not in config
+// (see gateway.resolveUserKey). The admin sessions page already matches both;
+// the member page must too or those sessions silently disappear.
+func memberUsageKeys(userKey string) []string {
+	out := []string{userKey}
+	if len(userKey) > 12 {
+		out = append(out, userKey[:12])
+	}
+	return out
+}
+
 func (s *Server) usageSessions(ctx context.Context, userKey string, profiles []string, start, end string, limit int) ([]sessionRow, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	conds := []string{"user_key = ?", "date >= ?", "date <= ?"}
-	args := []any{userKey, start, end}
-	if len(profiles) > 0 {
-		conds = append(conds, "profile IN ("+placeholders(len(profiles))+")")
-		for _, p := range profiles {
-			args = append(args, p)
-		}
+	keys := memberUsageKeys(userKey)
+	conds := []string{"user_key IN (" + placeholders(len(keys)) + ")", "date >= ?", "date <= ?"}
+	args := make([]any, 0, len(keys)+2)
+	for _, k := range keys {
+		args = append(args, k)
 	}
+	args = append(args, start, end)
+	// Note: no profile filter here on purpose. usage_session.profile is the
+	// profile that actually served the request (failover / direct-connect),
+	// which can be one the member is not currently mapped to; the admin page
+	// shows those rows, so hiding them here only produces "admin sees it,
+	// member page shows 0" confusion. Rows are already scoped to this member.
+	_ = profiles
 	q := `SELECT session, profile, COALESCE(client,''), SUM(requests), SUM(input_tokens), SUM(output_tokens),
 		SUM(cache_read), SUM(cache_creation), COUNT(DISTINCT date), MIN(first_seen), MAX(last_seen)
 		FROM usage_session WHERE ` + strings.Join(conds, " AND ") + `

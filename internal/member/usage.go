@@ -735,8 +735,13 @@ func (s *Server) sessionsPayload(ctx context.Context, payload map[string]any, cf
 		tokens += r.Tokens
 	}
 	names := map[string]string{}
-	for _, p := range profiles {
-		names[p.Suffix] = p.Name
+	// Map every configured profile (not just the accessible ones): session rows
+	// are no longer filtered by profile, so a row may carry a suffix the member
+	// is not currently mapped to and would otherwise render without a name.
+	for _, p := range cfg.Profiles {
+		if p != nil {
+			names[p.Suffix] = p.Name
+		}
 	}
 	for i := range rows {
 		if n, ok := names[rows[i].Profile]; ok {
