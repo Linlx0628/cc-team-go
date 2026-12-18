@@ -3,6 +3,7 @@ package member
 import (
 	"context"
 	"math"
+	"sort"
 	"time"
 
 	"cc-team-go/internal/config"
@@ -207,10 +208,73 @@ func (s *Server) preferredPlans(cfg *config.Config, m *memberSession) map[string
 			// URL becomes usable for points-billing members when this is true.
 			"directConnect": p.AllowDirectConnect,
 		}
+		if pointsOn {
+			// Points members are never gated by quota pools (policy.checkPoolQuota
+			// returns early for them), so the pool limit would be a number that is
+			// never enforced. Hide it and surface what does gate the member: the
+			// per-plan point cap (if any) and the per-model point multipliers that
+			// billing actually resolves (points.Rate: model > profile default).
+			row["limit"] = int64(0)
+			row["userLimit"] = int64(0)
+			row["pointCap"] = profilePointCapFor(cfg, p, m.Key)
+			row["modelRates"] = pointModelRates(p)
+			row["pointDefault"] = map[string]any{
+				"peak":    p.PointPeakRate,
+				"offPeak": p.PointOffPeakRate,
+				"set":     p.PointPeakRate > 0 || p.PointOffPeakRate > 0,
+			}
+		}
 		key := string(p.Protocol)
 		out[key] = append(out[key], row)
 	}
 	return out
+}
+
+// pointModelRates lists the per-model point multipliers exactly as billing
+// resolves them (points.PeakOffPeak: a configured model entry wins outright and
+// its unset side is ×1; the profile default only applies to models with no
+// entry), sorted by model so the picker is deterministic.
+func pointModelRates(p *config.Profile) []map[string]any {
+	if len(p.PointModelRates) == 0 {
+		return nil
+	}
+	models := make([]string, 0, len(p.PointModelRates))
+	for model := range p.PointModelRates {
+		models = append(models, model)
+	}
+	sort.Strings(models)
+	out := make([]map[string]any, 0, len(models))
+	for _, model := range models {
+		peak, offPeak := points.PeakOffPeak(p, model)
+		out = append(out, map[string]any{"model": model, "peak": peak, "offPeak": offPeak})
+	}
+	return out
+}
+
+// profilePointCapFor returns the point cap that actually gates the member on
+// this plan, mirroring policy.normalizeCap (enabled only with a positive amount)
+// and policy.checkProfilePoints (the member's own cap wins over the plan-wide
+// one). nil means the plan imposes no point cap on this member.
+func profilePointCapFor(cfg *config.Config, p *config.Profile, key string) map[string]any {
+	name := p.Name
+	if name == "" {
+		name = p.Suffix
+	}
+	limits := cfg.ProfilePointLimits[name]
+	if limits == nil {
+		return nil
+	}
+	if c := limits.Users[key]; pointCapEnabled(c) {
+		return map[string]any{"scope": "user", "points": c.Points, "period": c.Period}
+	}
+	if pointCapEnabled(limits.Total) {
+		return map[string]any{"scope": "total", "points": limits.Total.Points, "period": limits.Total.Period}
+	}
+	return nil
+}
+
+func pointCapEnabled(c *config.PointCap) bool {
+	return c != nil && c.Enabled && c.Points > 0
 }
 
 // preferredAuto mirrors the legacy buildPreferredProfiles().auto[protocol]

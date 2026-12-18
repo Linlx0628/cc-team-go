@@ -432,7 +432,80 @@ func TestQuotaRequestUnlimitedPoolRejected(t *testing.T) {
 }
 
 func TestPreferredProfile(t *testing.T) {
-	e := newTestEnv(t, nil)
+	e := newTestEnv(t, func(cfg *config.Config) {
+		p1 := cfg.Profiles["p1"]
+		p1.PointModelRates = map[string]config.ModelRate{
+			"m1": {Peak: 1.5, OffPeak: 0.8},
+			"m9": {Peak: 2}, // off-peak unset → profile default
+		}
+		p1.PointPeakRate, p1.PointOffPeakRate = 1.2, 0.6
+		cfg.ProfilePointLimits = map[string]*config.ProfilePointLimit{
+			"方案一": {Total: &config.PointCap{Enabled: true, Points: 500, Period: "week"}},
+		}
+	})
+	planRow := func(body map[string]any, suffix string) map[string]any {
+		plans, _ := body["plans"].(map[string]any)
+		for _, proto := range []string{"anthropic", "responses"} {
+			rows, _ := plans[proto].([]any)
+			for _, raw := range rows {
+				if row, _ := raw.(map[string]any); row["suffix"] == suffix {
+					return row
+				}
+			}
+		}
+		t.Fatalf("plan %q missing from %v", suffix, plans)
+		return nil
+	}
+	// Points member: the pool's daily limit is never enforced, so it must not be
+	// surfaced; the per-model rates and the plan-wide point cap are what apply.
+	_, body := e.do(t, http.MethodGet, "/api/my-preferred-profile", keyPoints, nil)
+	row := planRow(body, "p1")
+	if row["limit"] != float64(0) || row["userLimit"] != float64(0) {
+		t.Fatalf("points member must not see pool limits: limit=%v userLimit=%v", row["limit"], row["userLimit"])
+	}
+	rateRows, _ := row["modelRates"].([]any)
+	if len(rateRows) != 2 {
+		t.Fatalf("modelRates = %v", row["modelRates"])
+	}
+	rates := make([]map[string]any, 0, 2)
+	for _, raw := range rateRows {
+		r, _ := raw.(map[string]any)
+		rates = append(rates, r)
+	}
+	if rates[0]["model"] != "m1" || rates[1]["model"] != "m9" {
+		t.Fatalf("modelRates order = %v", row["modelRates"])
+	}
+	if rates[0]["peak"] != 1.5 || rates[0]["offPeak"] != 0.8 {
+		t.Fatalf("m1 rate = %v", rates[0])
+	}
+	// m9 has only a peak entry; billing (points.Rate) does NOT fall back to the
+	// profile default for a configured model — the unset side is ×1.
+	if rates[1]["peak"] != 2.0 || rates[1]["offPeak"] != 1.0 {
+		t.Fatalf("m9 rate = %v", rates[1])
+	}
+	def, _ := row["pointDefault"].(map[string]any)
+	if def["set"] != true || def["peak"] != 1.2 || def["offPeak"] != 0.6 {
+		t.Fatalf("pointDefault = %v", row["pointDefault"])
+	}
+	cap, _ := row["pointCap"].(map[string]any)
+	if cap["scope"] != "total" || cap["points"] != 500.0 || cap["period"] != "week" {
+		t.Fatalf("pointCap = %v", row["pointCap"])
+	}
+	// p2 has no model rates and no cap: nothing to show rather than ×1.00 noise.
+	row = planRow(body, "p2")
+	if row["modelRates"] != nil || row["pointCap"] != nil {
+		t.Fatalf("p2 should carry no model rates / cap: %v %v", row["modelRates"], row["pointCap"])
+	}
+	// Quota-pool member keeps the legacy pool limit and gets no points fields.
+	_, body = e.do(t, http.MethodGet, "/api/my-preferred-profile", keyAlice, nil)
+	row = planRow(body, "p1")
+	if row["limit"] != float64(1000000) {
+		t.Fatalf("quota member should still see pool limit: %v", row["limit"])
+	}
+	if _, ok := row["modelRates"]; ok {
+		t.Fatalf("quota member must not receive points-only fields: %v", row)
+	}
+
 	// Members without a point budget cannot pick a preferred profile.
 	if rec, body := e.do(t, http.MethodPost, "/api/my-preferred-profile", keyAlice, map[string]any{"protocol": "anthropic", "suffix": "p1"}); rec.Code != http.StatusConflict {
 		t.Fatalf("no points: %d %v", rec.Code, body)

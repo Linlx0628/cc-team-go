@@ -228,8 +228,10 @@ func TestPreferredPlansCarryNamesAndRates(t *testing.T) {
 	if p["peak"] != float64(1) || p["offPeak"] != float64(1) {
 		t.Fatalf("plan rates = %v", p)
 	}
-	if p["limit"] != float64(1000000) {
-		t.Fatalf("plan limit = %v", p["limit"])
+	// keyPoints is a points member: pool limits are never enforced against it
+	// (policy.checkPoolQuota), so the picker must not surface the pool's 1M.
+	if p["limit"] != float64(0) || p["userLimit"] != float64(0) {
+		t.Fatalf("points member plan limit = %v / %v", p["limit"], p["userLimit"])
 	}
 	if p["directUrl"] != "http://example.com/p1" {
 		t.Fatalf("plan directUrl = %v", p["directUrl"])
