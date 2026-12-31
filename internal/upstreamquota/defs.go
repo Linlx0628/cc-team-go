@@ -182,8 +182,9 @@ var providerDefs = []*def{
 		MultiInstance: true, SiteFromProfile: true, ProfileOnly: true,
 		ConsoleURL: "",
 		DocsURL:    "https://github.com/zhuifengshaonian6/api-balance-checker-extension",
-		Note: "开源中转网关 Sub2API：GET {站点}/v1/usage，Bearer 用站点发的 API Key（就是方案成员密钥），" +
-			"不需要面板登录态。unrestricted 模式给钱包/订阅剩余额度；quota_limited 模式按 5 小时 / 1 天 / 7 天窗口给限额。",
+		Note: "开源中转网关 Sub2API，用站点发的 API Key（就是方案成员密钥），不需要面板登录态。" +
+			"先试新版控制台接口 x-api-key GET {站点}/api/v1/user/profile（取账户余额）；" +
+			"返回 401/404 再退到旧版 Bearer GET {站点}/v1/usage（unrestricted 给钱包/订阅余额，quota_limited 按 5 小时 / 1 天 / 7 天窗口给限额）。",
 		Run: runSub2API,
 	},
 	{

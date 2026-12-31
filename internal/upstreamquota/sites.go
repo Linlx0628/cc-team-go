@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -108,23 +109,142 @@ func (s *Service) siteInstance(cfg *config.Config, d *def, site *config.Upstream
 
 // ── Sub2API ────────────────────────────────────────────────────────────────
 
+// sub2apiProbe 是一次「认证头 + 路径」的尝试。Sub2API 类站点有两套约定：
+//   - 新版控制台 API：x-api-key: <key>  GET /api/v1/user/profile（如 fastaitoken），
+//     响应里是账户余额 balance / total_recharged；
+//   - 旧版网关 API：Authorization: Bearer <key>  GET /v1/usage，
+//     响应里是 quota / rate_limits 窗口。
+//
+// 同一把 Key 两套都认的站点也有，所以按顺序探测，哪个先返回 2xx 就用哪个；
+// 401/403/404 视为「这套不认」，换下一套，其它错误（网络、5xx）直接报出来。
+type sub2apiProbe struct {
+	path    string
+	headers map[string]string
+	parse   func(map[string]any, time.Time) ([]Item, error)
+}
+
+func sub2apiProbes(key string) []sub2apiProbe {
+	return []sub2apiProbe{
+		{
+			path: "/api/v1/user/profile",
+			headers: map[string]string{
+				"x-api-key": key,
+				"Accept":    "application/json",
+			},
+			parse: parseSub2ApiProfile,
+		},
+		{
+			path:    "/v1/usage",
+			headers: bearerHeaders(key),
+			parse:   parseSub2ApiUsage,
+		},
+	}
+}
+
 func runSub2API(ctx context.Context, s *Service, d *def, pc *config.UpstreamProvider, cred *credential, env *queryEnv) (queryResult, error) {
 	base := strings.TrimRight(strings.TrimSpace(cred.BaseURL), "/")
 	if base == "" {
 		return queryResult{}, errors.New("先在「方案」里选中转站方案，或在「接入点覆盖」里填站点地址")
 	}
-	res, err := s.httpJSON(ctx, "GET", base+"/v1/usage", bearerHeaders(cred.Key), "", env.timeoutMS)
-	if err != nil {
-		return queryResult{}, runErr(err, cred)
+
+	// 每个 probe 一次超时，整体不能超过 env.timeoutMS，否则两套都试会把超时翻倍。
+	per := env.timeoutMS / len(sub2apiProbes(""))
+	if per < 1000 {
+		per = env.timeoutMS
 	}
-	if !res.OK {
-		return queryResult{}, runErr(apiError(res, ""), cred)
+
+	var lastRes *httpResult
+	var lastErr error
+	for _, p := range sub2apiProbes(cred.Key) {
+		res, err := s.httpJSON(ctx, "GET", base+p.path, p.headers, "", per)
+		if err != nil {
+			// 网络层错误对两套路径都一样（同一个 host），不必再试。
+			return queryResult{}, runErr(err, cred)
+		}
+		if res.OK {
+			items, perr := p.parse(res.JSON, env.now)
+			if perr != nil {
+				return queryResult{}, perr
+			}
+			return queryResult{Items: items}, nil
+		}
+		lastRes, lastErr = res, nil
+		// 只有「认证/路径不认」才值得换下一套；其它状态直接报。
+		if res.Status != http.StatusUnauthorized && res.Status != http.StatusForbidden && res.Status != http.StatusNotFound {
+			break
+		}
 	}
-	items, perr := parseSub2ApiUsage(res.JSON, env.now)
-	if perr != nil {
-		return queryResult{}, perr
+	if lastRes != nil {
+		lastErr = apiError(lastRes, "")
 	}
-	return queryResult{Items: items}, nil
+	return queryResult{}, runErr(lastErr, cred)
+}
+
+// parseSub2ApiProfile 解析新版控制台 GET /api/v1/user/profile 的响应：
+//
+//	{"code":0,"message":"success","data":{"balance":-0.05,"total_recharged":20,"status":"active",...}}
+//
+// 站点只给余额，不给总额，所以 Total 用累计充值额，Remaining 直接取 balance（可为负）。
+func parseSub2ApiProfile(j map[string]any, now time.Time) ([]Item, error) {
+	d := j
+	if m := mapOf(j["data"]); m != nil {
+		d = m
+	}
+	if d == nil {
+		return nil, errors.New("profile 响应里没有 data（上游响应结构有变）")
+	}
+
+	balance, hasBal := num(firstVal(d["balance"], d["remaining"], d["available"]))
+	recharged, hasRe := num(firstVal(d["total_recharged"], d["total_used"], d["used"]))
+	if !hasBal && !hasRe {
+		return nil, errors.New("profile 响应里既没有 balance 也没有 total_recharged（上游响应结构有变）")
+	}
+
+	var total *float64
+	if hasRe {
+		total = fp(recharged)
+	}
+	var rem *float64
+	if hasBal {
+		rem = fp(balance)
+	} else if total != nil {
+		rem = fp(*total)
+	}
+	// 站点不返回已用额，用「累计充值 − 当前余额」推算；余额为负说明已超额。
+	var used *float64
+	if total != nil && rem != nil {
+		used = roundPtr(*total-*rem, 6)
+	}
+
+	noteBits := make([]string, 0, 3)
+	if status := strField(d, "status"); status != "" {
+		noteBits = append(noteBits, "状态 "+status)
+	}
+	if role := strField(d, "role"); role != "" {
+		noteBits = append(noteBits, "角色 "+role)
+	}
+	if hasBal && balance < 0 {
+		noteBits = append(noteBits, "余额为负，已超额")
+	}
+	if rpml, ok := num(d["rpm_limit"]); ok && rpml > 0 {
+		noteBits = append(noteBits, fmt.Sprintf("RPM %d", int(rpml)))
+	}
+	if c, ok := num(d["concurrency"]); ok && c > 0 {
+		noteBits = append(noteBits, fmt.Sprintf("并发 %d", int(c)))
+	}
+
+	items := []Item{{
+		ID:        "sub2api-balance",
+		Label:     "账户余额",
+		Kind:      "balance",
+		Used:      used,
+		Total:     total,
+		Remaining: rem,
+		Unit:      "USD",
+		ResetsAt:  toEpoch(d["expires_at"]),
+		Note:      strings.Join(noteBits, " · "),
+	}}
+	return items, nil
 }
 
 // parseSub2ApiUsage 复刻旧版 parseSub2ApiUsage（lib/upstream-quota.mjs:1086-1148）。

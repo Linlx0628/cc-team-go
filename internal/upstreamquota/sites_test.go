@@ -66,9 +66,16 @@ func statusIndex(list []Status, key string) int {
 
 func TestSub2APISiteFromProfile(t *testing.T) {
 	const memberKey = "sk-site-profile-123456"
-	var path, auth string
+	var paths []string
+	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path, auth = r.URL.Path, r.Header.Get("Authorization")
+		paths = append(paths, r.URL.Path)
+		// 旧版站点：不认 x-api-key 控制台接口，只认 Bearer /v1/usage。
+		if r.URL.Path != "/v1/usage" {
+			writeJSONStatus(t, w, http.StatusNotFound, map[string]any{"message": "not found"})
+			return
+		}
+		auth = r.Header.Get("Authorization")
 		writeJSON(t, w, map[string]any{
 			"data": map[string]any{
 				"mode": "unrestricted", "status": "active", "isValid": true, "unit": "USD",
@@ -95,8 +102,12 @@ func TestSub2APISiteFromProfile(t *testing.T) {
 	if !st.OK || !st.Configured {
 		t.Fatalf("status = %+v", st)
 	}
-	if path != "/v1/usage" || auth != "Bearer "+memberKey {
-		t.Fatalf("request path=%q auth=%q", path, auth)
+	// 先探测控制台接口被 404，再退到旧版 /v1/usage。
+	if len(paths) != 2 || paths[0] != "/api/v1/user/profile" || paths[1] != "/v1/usage" {
+		t.Fatalf("request paths = %v", paths)
+	}
+	if auth != "Bearer "+memberKey {
+		t.Fatalf("auth = %q", auth)
 	}
 	if st.Kind != "site" || st.SiteKey != "lemon" || st.Provider != "sub2api" || st.Group != groupGateway {
 		t.Fatalf("site fields = %+v", st)
@@ -128,6 +139,10 @@ func TestSub2APISiteQuotaWindowsInlineKey(t *testing.T) {
 	const inlineKey = "sk-inline-site-abcdef"
 	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/usage" {
+			writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY"})
+			return
+		}
 		auth = r.Header.Get("Authorization")
 		writeJSON(t, w, map[string]any{
 			"data": map[string]any{
@@ -195,10 +210,130 @@ func TestSub2APISiteQuotaWindowsInlineKey(t *testing.T) {
 	}
 }
 
+// fastaitoken 这类 Sub2API 站点只认控制台接口：
+//
+//	x-api-key: <key>   GET /api/v1/user/profile
+//
+// 旧版 Bearer /v1/usage 对它返回 401，所以第一套探测必须成功，且不能再发第二次请求。
+func TestSub2APISiteConsoleProfileXApiKey(t *testing.T) {
+	const key = "user-8968e2e2c90d790ec17024675ef0dbb4a710d305b363b9dea653b304238c2bf4"
+	var paths []string
+	var xkey, auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		xkey, auth = r.Header.Get("x-api-key"), r.Header.Get("Authorization")
+		if r.URL.Path != "/api/v1/user/profile" {
+			writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY", "message": "Invalid API key"})
+			return
+		}
+		if xkey != key {
+			writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY", "message": "Invalid API key"})
+			return
+		}
+		writeJSON(t, w, map[string]any{
+			"code": 0, "message": "success",
+			"data": map[string]any{
+				"id": 77549, "username": "Jay628", "role": "user",
+				"balance":         -0.05596565,
+				"total_recharged": 20,
+				"concurrency":     5, "rpm_limit": 40, "status": "active",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	s, _ := sitesService(t, &config.UpstreamSite{
+		Key: "fastai", Type: "sub2api", Label: "FastAI", Enabled: true,
+		KeySource: "inline", APIKey: key, BaseURL: srv.URL + "/",
+	})
+
+	st, err := s.Status(context.Background(), "sub2api:fastai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.OK {
+		t.Fatalf("status = %+v", st)
+	}
+	if len(paths) != 1 || paths[0] != "/api/v1/user/profile" {
+		t.Fatalf("request paths = %v, want only the console profile", paths)
+	}
+	if xkey != key || auth != "" {
+		t.Fatalf("x-api-key = %q authorization = %q", xkey, auth)
+	}
+	approx(t, st.Remaining, -0.05596565)
+	approx(t, st.Total, 20)
+	approx(t, st.Used, 20.05596565)
+	if st.Unit != "USD" {
+		t.Fatalf("unit = %q", st.Unit)
+	}
+	if len(st.Items) != 1 || st.Items[0].Kind != "balance" || st.Items[0].Label != "账户余额" {
+		t.Fatalf("items = %+v", st.Items)
+	}
+	for _, want := range []string{"余额为负", "状态 active", "RPM 40", "并发 5"} {
+		if !strings.Contains(st.Items[0].Note, want) {
+			t.Fatalf("note %q missing %q", st.Items[0].Note, want)
+		}
+	}
+}
+
+// 两套探测都返回 401：报错要是最后一次的 HTTP 401，而不是吞成「没数据」。
+func TestSub2APISiteBothProbesUnauthorized(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY", "message": "Invalid API key"})
+	}))
+	defer srv.Close()
+
+	s, _ := sitesService(t, &config.UpstreamSite{
+		Key: "lemon", Type: "sub2api", Enabled: true,
+		KeySource: "inline", APIKey: "sk-wrong", BaseURL: srv.URL,
+	})
+
+	st, err := s.Status(context.Background(), "sub2api:lemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.OK || !strings.Contains(st.Error, "HTTP 401") || !strings.Contains(st.Error, "INVALID_API_KEY") {
+		t.Fatalf("status = %+v, want HTTP 401 INVALID_API_KEY", st)
+	}
+	if strings.Contains(st.Error, "sk-wrong") {
+		t.Fatalf("error leaks key: %q", st.Error)
+	}
+}
+
+// 第一套探测撞上 5xx 不是「不认」，必须直接报出来，不能再去试旧版路径。
+func TestSub2APISiteServerErrorNoFallback(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		writeJSONStatus(t, w, http.StatusBadGateway, map[string]any{"message": "upstream down"})
+	}))
+	defer srv.Close()
+
+	s, _ := sitesService(t, &config.UpstreamSite{
+		Key: "lemon", Type: "sub2api", Enabled: true,
+		KeySource: "inline", APIKey: "sk-x", BaseURL: srv.URL,
+	})
+
+	st, err := s.Status(context.Background(), "sub2api:lemon")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.OK || !strings.Contains(st.Error, "HTTP 502") {
+		t.Fatalf("status = %+v, want HTTP 502", st)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("request paths = %v, want no fallback after 5xx", paths)
+	}
+}
+
 func TestSub2APISiteMemberKey(t *testing.T) {
 	const bobKey = "sk-bob-member-key"
 	var auth string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/usage" {
+			writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY"})
+			return
+		}
 		auth = r.Header.Get("Authorization")
 		writeJSON(t, w, map[string]any{"data": map[string]any{"remaining": 3}})
 	}))
@@ -227,6 +362,10 @@ func TestSub2APISiteMemberKey(t *testing.T) {
 func TestSub2APISiteMissingData(t *testing.T) {
 	const key = "sk-should-not-leak-987654"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/usage" {
+			writeJSONStatus(t, w, http.StatusUnauthorized, map[string]any{"code": "INVALID_API_KEY"})
+			return
+		}
 		writeJSON(t, w, map[string]any{"data": map[string]any{"mode": "quota_limited"}})
 	}))
 	defer srv.Close()

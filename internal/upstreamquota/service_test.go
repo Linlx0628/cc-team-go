@@ -40,7 +40,13 @@ func onlyService(t *testing.T, id string, pc *config.UpstreamProvider) (*Service
 
 func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	t.Helper()
+	writeJSONStatus(t, w, http.StatusOK, v)
+}
+
+func writeJSONStatus(t *testing.T, w http.ResponseWriter, status int, v any) {
+	t.Helper()
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		t.Errorf("encode: %v", err)
 	}
